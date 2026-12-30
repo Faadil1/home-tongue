@@ -4,6 +4,7 @@ from functools import lru_cache
 from . import domain
 
 ASK = 'ASK'
+WELCOME_TEXT = 'In our fictional household, invite guests who prefer conversation to the shared table. Offer guests who prefer quiet a seat where they can settle.'
 AXES = {'paper':['soft','stiff'], 'finish':['plain','patterned'], 'shape':['square','long'], 'crease':['fresh','precreased']}
 ACTIONS = {'FOLD':'Fold along the existing guide', 'SCORE':'Make a gentle guide crease first', 'REVERSE':'Turn the decorated face down before making the guide', 'ASK':'Ask the contributor — the record does not cover this'}
 CONTEXTS = [dict(zip(AXES,vals)) for vals in itertools.product(*AXES.values())]
@@ -40,9 +41,9 @@ def initial(d=None, source=None, seed=True):
     d={**d,'axis_order':list(d['axes'])} if d not in (domain.PAPER,domain.WELCOME) else d
     k=next(iter(d['axes'])); a,b=d['axes'][k]
     body=[{'when':{k:a},'answer':'FOLD'},{'when':{k:b},'answer':'SCORE'}]
-    text=source or ('For our paper parcel practice, use the existing guide on soft paper. On stiff paper, make a gentle guide crease first.' if d==domain.PAPER else 'In our fictional household, invite guests who prefer conversation to the shared table. Offer guests who prefer quiet a seat where they can settle.')
+    text=source or ('For our paper parcel practice, use the existing guide on soft paper. On stiff paper, make a gentle guide crease first.' if d==domain.PAPER else WELCOME_TEXT)
     r=make_rule(body,1,{'text':text,'kind':'fictional fixture' if seed else 'sandbox contributor-approved instruction','media':None},d if d!=domain.PAPER else None)
-    s={'domain':copy.deepcopy(d),'versions':[r],'attempts':[],'missions':[],'events':[],'requests':{},'questions':[],'observations':{},'revoked':False,'receipts':[], 'teachbacks':[], 'consumed':[], 'due':now(), 'created':now()}
+    s={'domain':copy.deepcopy(d),'versions':[r],'attempts':[],'missions':[],'events':[],'requests':{},'questions':[],'observations':{},'revoked':False,'receipts':[], 'teachbacks':[], 'consumed':[], 'due':now(), 'created':now(), 'questions_enabled':seed}
     cs=domain.contexts(d)
     if seed:
         # Two prior decisions affected by the prepared exception, one unaffected.
@@ -52,6 +53,13 @@ def initial(d=None, source=None, seed=True):
             s['attempts'].append({'id':uid(),'context':ctx,'response':ans,'expected':ans,'status':'SUPPORTED','version':1,'seed':True,'why':'Seeded demonstration history'})
     mission(s,preferred=cs[14] if d==domain.PAPER else cs[12] if seed else None);return s
 
+def learning(s):
+    r=active(s);by={}
+    for a in s['attempts']:
+        if not a.get('seed'):by[canonical(a['context'])]=a
+    supported=sum(bool(r) and a['status']=='SUPPORTED' and a['response']==evaluate(r,a['context']) for a in by.values())
+    return {'supported':supported,'attempted':len(by),'total':len(domain.contexts(profile(s))),'needs_practice':len(by)-supported,'pending_review':sum(t['status']=='AWAITING_CONTRIBUTOR' for t in s['teachbacks']),'pending_question':any(q['status']=='PENDING' for q in s['questions'])}
+
 def mission(s,preferred=None):
     r=active(s)
     if not r: return None
@@ -60,14 +68,31 @@ def mission(s,preferred=None):
     seen={canonical(a['context']) for a in s['attempts']} | {canonical(m['context']) for m in s['missions']}
     old=s['versions'][-2] if len(s['versions'])>1 else None
     axes=profile(s)['axes'];cs=domain.contexts(profile(s))
+    recent=next((a for a in reversed(s['attempts']) if not a.get('seed')),None)
+    missed=recent is not None and (recent['status']!='SUPPORTED' or recent['response']!=evaluate(r,recent['context']))
     options=[c for c in cs if canonical(c) not in seen]
-    if not options: return None
+    def changed(c):return old is not None and evaluate(old,c)!=evaluate(r,c)
     def key(c):
-        expected=evaluate(r,c); changed=old is not None and evaluate(old,c)!=expected
-        distance=min((sum(c[k]!=a['context'].get(k) for k in axes) for a in s['attempts']),default=4)
-        return (-int(changed),distance,canonical(c))
-    ctx=preferred if preferred in options else min(options,key=key)
-    m={'id':uid(),'context':ctx,'version':r['version'],'expected':evaluate(r,ctx),'status':'PENDING','bridge':old is not None and evaluate(old,ctx)!=evaluate(r,ctx)}
+        expected=evaluate(r,c)
+        distance=sum(c[k]!=recent['context'].get(k) for k in axes) if missed else min((sum(c[k]!=a['context'].get(k) for k in axes) for a in s['attempts']),default=4)
+        contrast=int(missed and expected!=evaluate(r,recent['context']))
+        return (-int(changed(c)),contrast,distance,canonical(c))
+    purpose='NEW_CASE'
+    if options:
+        ctx=preferred if preferred in options else min(options,key=key)
+        if changed(ctx):purpose='CORRECTION_TRANSFER'
+        elif missed:purpose='TARGETED_PRACTICE'
+    else:
+        # Distinct cases exhausted: explicitly label and bound rechecks, never pretend novel.
+        by={}
+        for a in s['attempts']:
+            if not a.get('seed'):by[canonical(a['context'])]=a
+        rehearsal=[c for c in cs if canonical(c) not in by and sum(m['version']==r['version'] and m['context']==c for m in s['missions'])<3]
+        options=[c for c in cs if (a:=by.get(canonical(c))) and (a['status']!='SUPPORTED' or a['response']!=evaluate(r,c)) and sum(m['version']==r['version'] and m['context']==c for m in s['missions'])<3]
+        if rehearsal:ctx=min(rehearsal,key=key);purpose='REHEARSAL'
+        elif options:ctx=min(options,key=key);purpose='RECHECK'
+        else:return None
+    m={'id':uid(),'context':ctx,'version':r['version'],'expected':evaluate(r,ctx),'status':'PENDING','bridge':purpose=='CORRECTION_TRANSFER','purpose':purpose}
     s['missions'].append(m);return m
 
 def event(s,kind,**details): s['events'].append({'id':uid(),'kind':kind,'at':now(),**details})
@@ -139,19 +164,33 @@ def select(s):
     if i is None:return None,len(hs)
     return {'id':uid(),'index':i,'context':cs[i],'cost':costs[i],'gain':round(gain(i),3),'candidates':len(hs),'policy':mode,'expected_total_effort':round(total,3) if total is not None else None,'status':'PENDING','version':active(s)['version'],'at':now()},len(hs)
 
+def questions_enabled(s):
+    return s.get('questions_enabled',bool(any(a.get('seed') for a in s['attempts'])))
+
+def request_question(s):
+    if not active(s):raise ValueError('No active source')
+    s['questions_enabled']=True;event(s,'question_requested');return {'requested':True}
+
 def tick(s,source,stamp=None):
     if s['revoked'] or not active(s):return False
     stamp=now() if stamp is None else stamp
-    if stamp<s['due'] or any(q['status']=='PENDING' for q in s['questions']):return False
+    queued=False
+    # Practice does not wait for contributor questions or teach-back approval.
+    if not any(m['status']=='PENDING' for m in s['missions']):
+        m=mission(s)
+        if m:
+            s['receipts'].append({'id':uid(),'at':stamp,'source':source,'kind':'practice_prepared','mission':m['id'],'version':m['version']});event(s,'practice_prepared',mission=m['id']);queued=True
+    if not questions_enabled(s) or stamp<s['due'] or any(q['status']=='PENDING' for q in s['questions']):return queued
     q,n=select(s);s['due']=stamp+86400
-    if not q:return False
-    s['questions'].append(q);s['receipts'].append({'id':uid(),'at':stamp,'source':source,'question':q['id'],'version':q['version']});event(s,'question_queued',question=q['id']);return True
+    if not q:s['questions_enabled']=False;return queued
+    s['questions'].append(q);s['receipts'].append({'id':uid(),'at':stamp,'source':source,'kind':'question_queued','question':q['id'],'version':q['version']});event(s,'question_queued',question=q['id']);return True
 
 def respond(s,qid,answer,approved):
     q=next((x for x in s['questions'] if x['id']==qid and x['status']=='PENDING'),None)
     if not q or not active(s) or q['version']!=active(s)['version'] or not approved or answer not in ('YES','NO','UNKNOWN'):raise ValueError('Current question and approval required')
     q['status']='ANSWERED';q['answer']=answer
     if answer!='UNKNOWN':s['observations'][str(q['index'])]=answer
+    else:s['questions_enabled']=False
     s['due']=now()+86400;event(s,'question_answered',question=qid,answer=answer)
 
 def revoke(s):
@@ -165,10 +204,10 @@ def revoke(s):
     for a in s['attempts']:a['context']={}
     for m in s['missions']:m['context']={}
     for q in s['questions']:q['context']={}
-    s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
+    s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
 
 def public(s):
     out=copy.deepcopy(s);out.pop('requests',None);out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
-    d=profile(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);return out
+    d=profile(s);out['learning']=learning(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);return out

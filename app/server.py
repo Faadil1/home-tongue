@@ -103,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
             assets={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
             if self.path in assets:
                 name,kind=assets[self.path];return self.send((ROOT/name).read_bytes(),typ=kind)
-            if self.path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint'})
+            if self.path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':2,'revision':os.environ.get('HT_REVISION','local')})
             with db() as c:
                 if self.path=='/api/state':
                     sid,fresh=session(c,self.sid());s,csrf=load(c,sid);return self.send({'state':core.public(s),'csrf':csrf},cookie=sid if fresh else None)

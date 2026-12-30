@@ -1,5 +1,6 @@
 import io,json,os,tempfile,unittest,wave,sqlite3,threading,urllib.request,urllib.error, http.cookiejar
 from pathlib import Path
+from unittest.mock import patch
 from app import core,server,domain
 
 class CoreTests(unittest.TestCase):
@@ -65,5 +66,48 @@ class HTTPTests(unittest.TestCase):
   s=x['state'];self.assertEqual(sum(a['status']=='REVIEW_REQUIRED' for a in s['attempts']),3)
   self.assertEqual(sum(a['status']=='SUPPORTED' for a in s['attempts']),1)
   self.assertTrue(next(m for m in s['missions'] if m['status']=='PENDING')['bridge'])
+
+ def test_health_and_cache_busted_state(self):
+  h=json.load(self.client.open(self.url+'/health'));self.assertEqual(h['state_schema'],3)
+  x=json.load(self.client.open(self.url+'/api/state?schema=3'));self.assertEqual(x['state']['learning']['supported'],0)
+ def test_independent_learning_and_scheduled_practice(self):
+  s=self.state;self.assertEqual(s['learning']['supported'],0)
+  self.post('manual_tick');m=s['missions'][0]
+  x=self.post('attempt',mission=m['id'],response='FOLD',why='mistake');self.assertEqual(x['state']['learning']['needs_practice'],1)
+  t=self.post('teachback',text='I can explain the principle.',request_review=False)['result'];self.assertEqual(t['status'],'SELF_PRACTICE')
+  body=json.dumps({'action':'request_review','request_id':core.uid(),'id':t['id']}).encode()
+  req=urllib.request.Request(self.url+'/api/action',data=body,headers={'Content-Type':'application/json','X-HT-CSRF':self.csrf})
+  self.assertEqual(json.load(self.client.open(req))['result']['status'],'AWAITING_CONTRIBUTOR')
+  server.scheduled('cron_exec');s=self.get()['state']
+  self.assertEqual(s['learning']['pending_review'],1);self.assertTrue(s['learning']['pending_question'])
+  m2=next(m for m in s['missions'] if m['status']=='PENDING');self.assertEqual(m2['purpose'],'TARGETED_PRACTICE')
+  self.assertNotEqual(m['context'],m2['context']);self.assertEqual(s['receipts'][-1]['kind'],'practice_prepared');self.assertEqual(s['receipts'][-1]['source'],'cron_exec')
+  self.assertEqual(self.post('attempt',mission=m2['id'],response='SCORE',why='correct')['state']['learning']['supported'],1)
+ def test_custom_questions_opt_in_and_bounded_recheck(self):
+  d=domain.custom({'title':'My fictional routine','axes':[{'name':'axis '+str(i),'a':'a','b':'b'} for i in range(4)],'actions':['One','Two','Three']})
+  s=core.initial(d,'An approved fictional instruction',seed=False)
+  self.assertFalse(core.tick(s,'cron_exec'));self.assertFalse(core.public(s)['questions_enabled'])
+  core.request_question(s);self.assertTrue(core.tick(s,'cron_exec'))
+  q=s['questions'][0];core.respond(s,q['id'],'UNKNOWN',True);self.assertFalse(core.public(s)['questions_enabled'])
+  for i in range(16):
+   m=core.mission(s);self.assertNotEqual(m['purpose'],'RECHECK');core.attempt(s,m['id'],'ASK','incorrect')
+  m=core.mission(s);self.assertEqual(m['purpose'],'RECHECK');self.assertFalse(m['bridge'])
+  for i in range(32):
+   if not m:break
+   core.attempt(s,m['id'],'ASK','incorrect');m=core.mission(s)
+  self.assertIsNone(m)
+ def test_demo_narration_fixed_cached_no_actual_provider_call(self):
+  b=io.BytesIO()
+  with wave.open(b,'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(b'\0\0'*16000)
+  wav=b.getvalue()
+  def req(data=b'{}',csrf=None):
+   r=urllib.request.Request(self.url+'/api/narration',data=data,headers={'Content-Type':'application/json','X-HT-CSRF':csrf or self.csrf,'X-HT-Narration':'demo-only'})
+   return self.client.open(r).read()
+  with patch.object(server,'synthesize_demo',return_value=wav) as mock:
+   self.assertRaises(urllib.error.HTTPError,req,b'{"text":"untrusted"}')
+   self.assertRaises(urllib.error.HTTPError,req,b'{}','bad')
+   self.assertEqual(req(),wav);self.assertEqual(req(),wav);mock.assert_called_once_with()
+   self.post('correct',condition=domain.WELCOME['exception']['when'],answer='REVERSE',note=domain.WELCOME['exception']['note'],approved=True,version=1)
+   self.assertRaises(urllib.error.HTTPError,req);mock.assert_called_once_with()
 
 if __name__=='__main__':unittest.main()

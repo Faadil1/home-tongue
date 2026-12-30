@@ -44,3 +44,5 @@ v0.1: proposed after HT-R1 and HT-R2 tests; Box deferred due to signup; Fly and 
 
 
 v0.2: owner approved GO BUILD after Q0 core runtime qualification. First wedge locked to fictional paper-parcel routine in English; actual contributor/learner role isolation is sandbox session isolation only, not real-user identities. Fixture audio device speech and optional consented voice recording. Application candidate and local tests in docs/BUILD-R4.md; actual remote and browser verification pending. Box and Yoruba deferred; no public promotion authorized.
+
+v0.3: HT-R5 preserves the mechanism and expands the bounded authoring schema to four binary conditions and three contributor-defined actions, with a fictional household welcome example as default and legacy paper compatibility. Custom authoring uses a separate session and no seed attempts; no real identity or unrestricted cultural inference. Product gates unchanged.

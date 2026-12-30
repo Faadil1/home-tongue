@@ -3,7 +3,7 @@ import argparse, hashlib, hmac, io, json, os, re, sqlite3, subprocess, time, url
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from . import core
+from . import core, domain
 
 ROOT=Path(__file__).parent/'static'
 DB=Path(os.environ.get('HT_DB','data/home-tongue.sqlite'))
@@ -31,7 +31,7 @@ def session(c,sid):
     if sid and c.execute('SELECT 1 FROM sessions WHERE id=?',(sid,)).fetchone():return sid,False
     c.execute('BEGIN IMMEDIATE')
     if c.execute('SELECT count(*) FROM sessions').fetchone()[0]>=MAX_SESSIONS:raise ValueError('Demo capacity reached. Try later.')
-    sid=core.uid()+core.uid();c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(sid,core.uid(),core.canonical(core.initial()),core.now()));c.commit();return sid,True
+    sid=core.uid()+core.uid();c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(sid,core.uid(),core.canonical(core.initial(domain.WELCOME)),core.now()));c.commit();return sid,True
 
 def apply(s,action,p,c,sid):
     if action=='attempt':
@@ -40,6 +40,7 @@ def apply(s,action,p,c,sid):
         a=core.attempt(s,p['mission'],p['response'],str(p.get('why','')));a['clip']=clip;return a
     if action=='next':return core.mission(s)
     if action=='correct':
+        if 'version' in p and (not core.active(s) or p['version']!=core.active(s)['version']):raise ValueError('Source changed; reload before approving')
         clip=p.get('clip');media=None
         if clip:
             r=c.execute('SELECT transcript FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone()
@@ -134,6 +135,25 @@ class Handler(BaseHTTPRequestHandler):
                     if prior:return self.send({'state':core.public(s),'result':prior['result']})
                     if len(s['requests'])>=120 and action!='revoke':raise ValueError('Demo action quota reached')
                     if s['revoked'] and action!='boundary':raise ValueError('This source is withdrawn; start a fresh session in another private window')
+                    if action=='create_skill':
+                        if p.get('approved') is not True:raise ValueError('Explicit contributor approval required')
+                        if p.get('template')=='welcome':new=core.initial(domain.WELCOME)
+                        elif p.get('template')=='custom':
+                            d=domain.custom(p);source=domain.clean(p.get('source'),1000);new=core.initial(d,source,seed=False)
+                        else:raise ValueError('Unknown practice template')
+                        if c.execute('SELECT count(*) FROM sessions').fetchone()[0]>=MAX_SESSIONS:raise ValueError('Demo capacity reached')
+                        new_sid=core.uid()+core.uid();new_csrf=core.uid();recording=None
+                        if p.get('template')=='custom' and p.get('clip'):
+                            recording=c.execute('SELECT data,transcript FROM clips WHERE id=? AND session=?',(p['clip'],sid)).fetchone()
+                            if not recording:raise ValueError('Invalid source recording')
+                            clip_id=core.uid();new['versions'][0]['source']['media']=clip_id
+                            new['consumed']=list(s['consumed'])
+                        c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(new_sid,new_csrf,core.canonical(new),core.now()))
+                        if recording:
+                            if p['clip'] in core.canonical(s):raise ValueError('Record a new source for this practice')
+                            c.execute('INSERT INTO clips VALUES(?,?,?,?)',(clip_id,new_sid,recording['data'],recording['transcript']))
+                            c.execute('DELETE FROM clips WHERE id=? AND session=?',(p['clip'],sid))
+                        c.commit();return self.send({'state':core.public(new),'csrf':new_csrf,'result':{'created':True}},cookie=new_sid)
                     result=apply(s,action,p,c,sid)
                     if action!='revoke':s['requests'][rid]={'hash':sig,'result':result}
                     save(c,sid,s);c.commit();return self.send({'state':core.public(s),'result':result})

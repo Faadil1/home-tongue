@@ -12,3 +12,6 @@
 - Owner said GO after Q0. Lock Home Tongue V2 Living Knowledge Engine; paper-parcel fictional routine, English. Actual app code on stacked branch build/ht-r4-living-engine; draft PR against foundation. Four connected surfaces, transactional state, version propagation, novel case, bounded exact question selector, human teach-back review, consent/withdrawal, live gateway code, worker entry point.
 - Local 6 product + 5 experimental engine tests PASS, JS syntax PASS. Browser unable to start (Chromium binary absent); no visual QA or live product gateway/cron claims. CI workflow added, remote status not verified. Preview requires owner-run script with existing authenticated Sprite; no public URL changes or submission.
 - Pending: least privilege connector verification, live preview and scheduled worker, browser/audio/negative/recovery tests, public abuse/cost and judging continuity. See docs/BUILD-R4.md.
+
+## HT-R5 — Product depth and guided journey
+Owner approved continuation after private screenshots. New default fictional hospitality example plus custom four-binary-condition authoring; legacy paper sessions retained. Local 8 product + 5 experimental tests pass, JS syntax pass; application voice, actual Fly cron, visual/mobile QA and public policy/budget gates remain open. See docs/BUILD-R5.md. No public promotion.

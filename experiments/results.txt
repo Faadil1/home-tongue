@@ -1,0 +1,12 @@
+test_48_oracles_and_32_holdout (test_engine.Qualification.test_48_oracles_and_32_holdout) ... ok
+test_adaptive_targeting (test_engine.Qualification.test_adaptive_targeting) ... ok
+test_approval_revocation_tamper_and_abstention (test_engine.Qualification.test_approval_revocation_tamper_and_abstention) ... ok
+test_budget_baseline (test_engine.Qualification.test_budget_baseline) ... ok
+test_selective_invalidation_and_replay (test_engine.Qualification.test_selective_invalidation_and_replay) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.030s
+
+OK
+
+BASELINE_JSON [{"domain": "paper-model", "eligible": 10, "changed": 3, "adaptive": 3, "static": 0, "random_mean": 1.14, "informed_static": 3}, {"domain": "pattern-board", "eligible": 11, "changed": 4, "adaptive": 4, "static": 0, "random_mean": 1.42, "informed_static": 4}, {"domain": "card-sort", "eligible": 11, "changed": 2, "adaptive": 2, "static": 0, "random_mean": 0.66, "informed_static": 2}]

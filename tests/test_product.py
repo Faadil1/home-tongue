@@ -1,6 +1,6 @@
 import io,json,os,tempfile,unittest,wave,sqlite3,threading,urllib.request,urllib.error, http.cookiejar
 from pathlib import Path
-from app import core,server
+from app import core,server,domain
 
 class CoreTests(unittest.TestCase):
  def test_correction_selective_and_novel(self):
@@ -37,10 +37,33 @@ class HTTPTests(unittest.TestCase):
   data=json.dumps({'action':action,'request_id':id or core.uid(),**p}).encode();r=urllib.request.Request(self.url+'/api/action',data=data,headers={'Content-Type':'application/json','X-HT-CSRF':self.csrf if csrf is None else csrf});return json.load(self.client.open(r))
  def test_flow_and_replay_isolation(self):
   m=self.state['missions'][0];rid=core.uid();x=self.post('attempt',id=rid,mission=m['id'],response='SCORE',why='first');self.assertEqual(x['result']['status'],'SUPPORTED');self.assertEqual(self.post('attempt',id=rid,mission=m['id'],response='SCORE',why='first')['result'],x['result']);self.assertRaises(urllib.error.HTTPError,self.post,'attempt',id=rid,mission=m['id'],response='ASK',why='different')
-  self.assertRaises(urllib.error.HTTPError,self.post,'correct',condition={'paper':'stiff'},answer='REVERSE',note='demo',approved=False)
-  x=self.post('correct',condition={'paper':'stiff','finish':'patterned'},answer='REVERSE',note='demo',approved=True);self.assertEqual(x['state']['versions'][-1]['version'],2);self.assertEqual(self.get()['state']['versions'][-1]['version'],2)
+  self.assertRaises(urllib.error.HTTPError,self.post,'correct',condition={'guest preference':'quiet'},answer='REVERSE',note='demo',approved=False)
+  x=self.post('correct',condition={'guest preference':'quiet','room':'busy'},answer='REVERSE',note='demo',approved=True);self.assertEqual(x['state']['versions'][-1]['version'],2);self.assertEqual(self.get()['state']['versions'][-1]['version'],2)
   self.assertEqual(self.get(urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())))['state']['versions'][-1]['version'],1)
   server.scheduled('cron_exec');s=self.get()['state'];self.assertEqual(s['receipts'][-1]['source'],'cron_exec');self.assertRaises(urllib.error.HTTPError,self.post,'manual_tick',csrf='bad')
   self.post('revoke',confirmed=True);self.assertTrue(self.get()['state']['revoked']);self.assertRaises(urllib.error.HTTPError,self.post,'next')
+
+ def test_custom_domain_and_session_roundtrip(self):
+  p={'title':'Pack the practice kit','axes':[{'name':k,'a':a,'b':b} for k,a,b in [('z preference','small','large'),('a trip','short','long'),('setting','indoors','outdoors'),('case','dry','wet')]],'actions':['Use pouch','Use bag','Use lined bag'],'source':'For small, use pouch; for large, use bag.'}
+  self.assertRaises(urllib.error.HTTPError,self.post,'create_skill',template='custom',approved=False,**p)
+  x=self.post('create_skill',template='custom',approved=True,**p);self.csrf=x['csrf']
+  s=self.get()['state'];self.assertEqual(s['domain']['title'],p['title']);self.assertEqual(list(s['axes']),['z preference','a trip','setting','case']);self.assertEqual(s['attempts'],[])
+  m=next(m for m in s['missions'] if m['status']=='PENDING');self.assertNotIn('expected',m)
+  expected='FOLD' if m['context']['z preference']=='small' else 'SCORE'
+  self.assertEqual(self.post('attempt',mission=m['id'],response=expected,why='practice')['result']['status'],'SUPPORTED')
+  condition={'z preference':m['context']['z preference'],'case':m['context']['case']}
+  x=self.post('correct',condition=condition,answer='REVERSE',note='Use lined bag for this case',approved=True,version=1)
+  s=x['state'];self.assertEqual(s['attempts'][0]['status'],'REVIEW_REQUIRED');self.assertEqual(s['versions'][-1]['version'],2)
+  m2=next(m for m in s['missions'] if m['status']=='PENDING');self.assertTrue(m2['bridge']);self.assertNotEqual(m2['context'],m['context'])
+  self.assertRaises(urllib.error.HTTPError,self.post,'correct',condition=condition,answer='SCORE',note='stale',approved=True,version=1)
+  self.assertEqual(self.post('attempt',mission=m2['id'],response='REVERSE',why='new')['result']['status'],'SUPPORTED')
+  server.scheduled('cron_exec');self.assertEqual(self.get()['state']['receipts'][-1]['source'],'cron_exec')
+  self.post('revoke',confirmed=True);self.assertNotIn('Pack the practice kit',json.dumps(self.get()['state']))
+ def test_welcome_delta(self):
+  s=self.state;m=s['missions'][0];self.post('attempt',mission=m['id'],response='SCORE',why='quiet')
+  x=self.post('correct',condition=domain.WELCOME['exception']['when'],answer='REVERSE',note=domain.WELCOME['exception']['note'],approved=True,version=1)
+  s=x['state'];self.assertEqual(sum(a['status']=='REVIEW_REQUIRED' for a in s['attempts']),3)
+  self.assertEqual(sum(a['status']=='SUPPORTED' for a in s['attempts']),1)
+  self.assertTrue(next(m for m in s['missions'] if m['status']=='PENDING')['bridge'])
 
 if __name__=='__main__':unittest.main()

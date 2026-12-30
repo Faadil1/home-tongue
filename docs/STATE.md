@@ -7,3 +7,8 @@
 - Real scheduled exec ran 2026-12-30T07:39:00Z, finished 07:39:01Z, exit 0, no error; Sprite suspended afterward; file read back successfully; test automation paused. No manual run used in reported procedure. Logs are owner-provided, not independently reproduced by assistant.
 - Q0 core runtime PASS (owner CLI evidence), connector access hardening remains open before public exposure. See docs/Q0-RUNTIME.md. No application deployed, no production automation, URL still authenticated.
 - Next: owner Concept Lock, build on feature branch/PR; integrate rule engine and cost selector; real product automation and UI gates. Verify January spend reset and welcome-credit expiry before judging. No card/paid upgrade, social post or submission authorized by this record. Internal cutoff Jan 1 20:00 EST.
+
+## HT-R4 — Concept Lock approved; integrated candidate
+- Owner said GO after Q0. Lock Home Tongue V2 Living Knowledge Engine; paper-parcel fictional routine, English. Actual app code on stacked branch build/ht-r4-living-engine; draft PR against foundation. Four connected surfaces, transactional state, version propagation, novel case, bounded exact question selector, human teach-back review, consent/withdrawal, live gateway code, worker entry point.
+- Local 6 product + 5 experimental engine tests PASS, JS syntax PASS. Browser unable to start (Chromium binary absent); no visual QA or live product gateway/cron claims. CI workflow added, remote status not verified. Preview requires owner-run script with existing authenticated Sprite; no public URL changes or submission.
+- Pending: least privilege connector verification, live preview and scheduled worker, browser/audio/negative/recovery tests, public abuse/cost and judging continuity. See docs/BUILD-R4.md.

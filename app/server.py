@@ -1,5 +1,5 @@
 """Fixture-only web service; stdlib, SQLite, no provider key in process."""
-import argparse, hashlib, hmac, io, json, os, re, sqlite3, subprocess, time, urllib.request, wave
+import argparse, hashlib, hmac, io, json, os, re, sqlite3, subprocess, time, urllib.request, urllib.parse, wave
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,6 +18,7 @@ def db():
     CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,csrf TEXT NOT NULL, state TEXT NOT NULL, touched INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS clips(id TEXT PRIMARY KEY,session TEXT NOT NULL,data BLOB NOT NULL,transcript TEXT NOT NULL,FOREIGN KEY(session) REFERENCES sessions(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS audio_usage(day TEXT PRIMARY KEY, count INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS demo_narration(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
     ''');return c
 
 def load(c,sid):
@@ -48,6 +49,7 @@ def apply(s,action,p,c,sid):
             media=clip
         return core.correct(s,p['condition'],p['answer'],str(p['note']),p.get('approved') is True,media)
     if action=='boundary':return {'result':core.evaluate(core.active(s),p.get('context',{}))}
+    if action=='request_question':return core.request_question(s)
     if action=='manual_tick':return {'queued':core.tick(s,'manual_ui')}
     if action=='answer_question':return core.respond(s,p['question'],p['answer'],p.get('approved') is True)
     if action=='teachback':
@@ -55,7 +57,11 @@ def apply(s,action,p,c,sid):
         t=str(p.get('text','')).strip()[:1000];clip=p.get('clip')
         if clip and not c.execute('SELECT 1 FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone():raise ValueError('Invalid recording')
         if not t:raise ValueError('Explain the principle first')
-        a={'id':core.uid(),'text':t,'clip':clip,'version':core.active(s)['version'],'status':'AWAITING_CONTRIBUTOR','at':core.now()};s['teachbacks'].append(a);core.event(s,'teachback',item=a['id']);return a
+        a={'id':core.uid(),'text':t,'clip':clip,'version':core.active(s)['version'],'status':'AWAITING_CONTRIBUTOR' if p.get('request_review',True) is True else 'SELF_PRACTICE','at':core.now()};s['teachbacks'].append(a);core.event(s,'teachback',item=a['id']);return a
+    if action=='request_review':
+        t=next((x for x in s['teachbacks'] if x['id']==p.get('id') and x['status']=='SELF_PRACTICE'),None)
+        if not t or not core.active(s) or t['version']!=core.active(s)['version']:raise ValueError('Current self-practice required')
+        t['status']='AWAITING_CONTRIBUTOR';core.event(s,'teachback_review_requested',item=t['id']);return t
     if action=='review':
         t=next((x for x in s['teachbacks'] if x['id']==p.get('id') and x['status']=='AWAITING_CONTRIBUTOR'),None)
         if s['revoked'] or not t or p.get('approved') is not True or p.get('decision') not in ('APPROVED','NEEDS_ADJUSTMENT'):raise ValueError('Explicit review required')
@@ -74,18 +80,34 @@ def validate_wave(data):
             return n/rate
     except (EOFError,wave.Error,ZeroDivisionError) as e:raise ValueError('Invalid PCM WAV') from e
 
-def transcribe(data):
+def gateway():
     # Gateway discovery only, no direct provider API fallback or user-controlled URL.
     found=json.loads(subprocess.check_output(['sprite-env','connectors','find','deepgram'],timeout=12))
     url=found.get('connector',{}).get('gateway_base_url','')
     if found.get('match')!='connected' or not re.fullmatch(r'http://sprite\.internal/v1/gateway/deepgram/[A-Za-z0-9_-]+',url):raise RuntimeError('Deepgram gateway unavailable')
+    return url
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+
+def transcribe(data):
+    url=gateway()
     req=urllib.request.Request(url+'/v1/listen?model=nova-3&language=en&smart_format=true&mip_opt_out=true',data=data,headers={'Content-Type':'audio/wav'},method='POST')
     # Prevent gateway redirects to arbitrary hosts.
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self,*args,**kwargs):return None
     with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r:result=json.loads(r.read(2_000_000))
     a=result['results']['channels'][0]['alternatives'][0]
     return {'transcript':str(a['transcript'])[:4000],'confidence':float(a.get('confidence',0)),'request_id':str(result['metadata']['request_id'])[:100],'duration':result['metadata'].get('duration')}
+
+def synthesize_demo():
+    req=urllib.request.Request(gateway()+'/v1/speak?model=aura-2-thalia-en&encoding=linear16&container=wav&mip_opt_out=true',data=json.dumps({'text':core.WELCOME_TEXT}).encode(),headers={'Content-Type':'application/json'},method='POST')
+    with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r:data=r.read(MAX_AUDIO+1)
+    validate_wave(data)
+    return data
+
+def demo_allowed(s):
+    r=core.active(s)
+    return bool(r and r['version']==1 and r['source']['kind']=='fictional fixture' and r['source']['text']==core.WELCOME_TEXT and r['source']['media'] is None and core.profile(s)['title']==domain.WELCOME['title'])
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -100,20 +122,41 @@ class Handler(BaseHTTPRequestHandler):
         self.send({'error':str(e) if isinstance(e,ValueError) else 'Request failed. No change was applied.'},400 if isinstance(e,(ValueError,KeyError,TypeError)) else 503)
     def do_GET(self):
         try:
+            path=urllib.parse.urlsplit(self.path).path
             assets={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
-            if self.path in assets:
-                name,kind=assets[self.path];return self.send((ROOT/name).read_bytes(),typ=kind)
-            if self.path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':2,'revision':os.environ.get('HT_REVISION','local')})
+            if path in assets:
+                name,kind=assets[path];return self.send((ROOT/name).read_bytes(),typ=kind)
+            if path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':3,'revision':os.environ.get('HT_REVISION','local')})
             with db() as c:
-                if self.path=='/api/state':
+                if path=='/api/state':
                     sid,fresh=session(c,self.sid());s,csrf=load(c,sid);return self.send({'state':core.public(s),'csrf':csrf},cookie=sid if fresh else None)
                 if self.path.startswith('/api/clip/'):
                     clip=self.path.rsplit('/',1)[-1];r=c.execute('SELECT data FROM clips WHERE id=? AND session=?',(clip,self.sid())).fetchone();return self.send(bytes(r[0]),typ='audio/wav') if r else self.send({'error':'Not found'},404)
             return self.send({'error':'Not found'},404)
         except Exception as e:self.handle_error(e)
+    def narration(self,sid):
+        if not sid or self.headers.get('X-HT-Narration')!='demo-only':raise ValueError('Explicit demo narration request required')
+        n=int(self.headers.get('Content-Length','0'))
+        if n!=2 or self.rfile.read(n)!=b'{}':raise ValueError('Fixed demo narration only')
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE');s,csrf=load(c,sid)
+            if not hmac.compare_digest(self.headers.get('X-HT-CSRF',''),csrf):return self.send({'error':'Invalid session authorization'},403)
+            if not demo_allowed(s):raise ValueError('Only the original fictional welcome instruction can be narrated')
+            row=c.execute('SELECT * FROM demo_narration WHERE id=1').fetchone()
+            if row and row['data']:return self.send(bytes(row['data']),typ='audio/wav')
+            if row and (row['attempts']>=3 or core.now()-row['last']<60):raise ValueError('Narration unavailable or already being prepared; use device voice')
+            c.execute('INSERT INTO demo_narration VALUES(1,1,?,NULL) ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,last=excluded.last',(core.now(),));c.commit()
+        try:data=synthesize_demo()
+        except Exception:return self.send({'error':'Demo narration unavailable; use device voice'},503)
+        with db() as c:
+            c.execute('UPDATE demo_narration SET data=? WHERE id=1',(data,));c.commit()
+            s,_=load(c,sid)
+            if not demo_allowed(s):raise ValueError('Source changed while preparing narration')
+        return self.send(data,typ='audio/wav')
     def do_POST(self):
         try:
             sid=self.sid()
+            if self.path=='/api/narration':return self.narration(sid)
             if not sid:raise ValueError('Open a demo session first')
             n=int(self.headers.get('Content-Length','0'));audio=self.path=='/api/audio'
             if not 0<n<=(MAX_AUDIO if audio else 20000):raise ValueError('Invalid request size')
@@ -173,7 +216,9 @@ def scheduled(source):
         c.execute('BEGIN IMMEDIATE');c.execute('DELETE FROM sessions WHERE touched<?',(core.now()-86400*7,));n=0
         for row in c.execute('SELECT id,state FROM sessions').fetchall():
             s=json.loads(row['state'])
-            if core.tick(s,source):save(c,row['id'],s);n+=1
+            before=core.canonical(s)
+            if core.tick(s,source):n+=1
+            if core.canonical(s)!=before:save(c,row['id'],s)
         c.commit();print(json.dumps({'source':source,'queued':n,'at':core.now()}))
 
 if __name__=='__main__':

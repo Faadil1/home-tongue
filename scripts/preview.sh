@@ -8,6 +8,11 @@ REV=$(git rev-parse HEAD)
 git archive "$REV" app | fly sprites exec -s "$SPRITE" --stdin -- bash -lc 'mkdir -p /home/sprite/home-tongue && tar -xf - -C /home/sprite/home-tongue'
 fly sprites config update "$SPRITE" --url-auth sprite
 fly sprites services register "$SPRITE" http --port 8080 --cwd /home/sprite/home-tongue --env HT_DB=/home/sprite/home-tongue/data/home-tongue.sqlite --env HT_SECURE_COOKIE=1 -- python3 -m app.server serve --port 8080
-fly sprites exec -s "$SPRITE" -- curl --fail --silent --show-error http://127.0.0.1:8080/health
+# Registration is asynchronous; allow a bounded readiness window.
+if ! fly sprites exec -s "$SPRITE" -- bash -lc 'for i in $(seq 1 15); do if curl --fail --silent --show-error --connect-timeout 2 --max-time 3 http://127.0.0.1:8080/health; then exit 0; fi; sleep 2; done; exit 1'; then
+  echo "Health check failed after bounded retries. Recent service output:" >&2
+  fly sprites services logs "$SPRITE" http --no-tail || true
+  exit 1
+fi
 printf '\nPreview revision: %s\n' "$REV"
 fly sprites info "$SPRITE"

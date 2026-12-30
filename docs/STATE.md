@@ -1,8 +1,9 @@
 # HT-R3 continuity — 2026-12-30 EST
-- Public repository created by owner. Empty repo initialized with README (necessary first commit); subsequent foundation on feature branch/draft PR; no production.
-- External review seven models: six conditional pivots; one NO GO contest. Pivot: conditional human knowledge, version corrections, cost-aware questions.
+- Repository initialized by owner/assistant; foundation remains on feature branch / draft PR #1. No production or submission.
+- Seven external reviews: six conditional pivots; one NO GO contest. Pivot: conditional human knowledge, version corrections, cost-aware questions.
 - G1 local mechanics PASS, 48 fixture contexts / 32 unseen; G2 strict median FAIL (one tie); G3 exact synthetic cost solver PASS (30 graphs, 240 hypotheses, 720 trajectories: 5.02 vs 9.05 units). Independent modules, not human outcomes or live integration.
-- Screenshots show Fly $1 welcome credit and Deepgram $200 provider credit. Box blocked, deferred. No paid upgrade authorized. Real Sprite backend/gateway/spend limit/cron unknown.
-- Owner can use Mac terminal; current request fly version, fly auth login, fly sprites list. No tokens in chat, no fly launch.
-- Next Q0: verify version/list, limit and explicit test-cost approval; configure dedicated Deepgram key directly in Fly dashboard, qualify real gateway and scheduled exec, owner Concept Lock and implementation PR.
-- No social post/submission or additional spending. Internal deadline Jan 1 20:00 EST.
+- Owner-provided Mac CLI outputs: Fly v0.5.44; personal org; dedicated Sprite created cold; USD 0.75/month pre-credit spend limit. Reported estimated usage USD 0.00 as of scheduled execution. Welcome credits visible: Fly USD 1, Deepgram USD 200. Box deferred.
+- Deepgram gateway discovery connected; live synthetic English 3.0325s audio transcribed exactly by Nova-3. No raw audio or credentials in repo. Qualification only, not real-user accuracy. Last observed connector policy allow_all=true; restriction to home-tongue still needs verification.
+- Real scheduled exec ran 2026-12-30T07:39:00Z, finished 07:39:01Z, exit 0, no error; Sprite suspended afterward; file read back successfully; test automation paused. No manual run used in reported procedure. Logs are owner-provided, not independently reproduced by assistant.
+- Q0 core runtime PASS (owner CLI evidence), connector access hardening remains open before public exposure. See docs/Q0-RUNTIME.md. No application deployed, no production automation, URL still authenticated.
+- Next: owner Concept Lock, build on feature branch/PR; integrate rule engine and cost selector; real product automation and UI gates. Verify January spend reset and welcome-credit expiry before judging. No card/paid upgrade, social post or submission authorized by this record. Internal cutoff Jan 1 20:00 EST.

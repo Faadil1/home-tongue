@@ -1,0 +1,43 @@
+[
+  {
+    "graph": 1,
+    "hypotheses": 10,
+    "active_mean": 3.4,
+    "active_median": 3.0,
+    "fixed_mean": 6.8,
+    "fixed_median": 6.5,
+    "random_mean": 5.9,
+    "random_median": 6.0,
+    "active_max": 4
+  },
+  {
+    "graph": 2,
+    "hypotheses": 14,
+    "active_mean": 3.857142857142857,
+    "active_median": 4.0,
+    "fixed_mean": 6.214285714285714,
+    "fixed_median": 5.0,
+    "random_mean": 4.423571428571429,
+    "random_median": 4.0,
+    "active_max": 4
+  },
+  {
+    "graph": 3,
+    "hypotheses": 12,
+    "active_mean": 2.8333333333333335,
+    "active_median": 3.0,
+    "fixed_mean": 4.666666666666667,
+    "fixed_median": 5.0,
+    "random_mean": 4.785833333333334,
+    "random_median": 4.0,
+    "active_max": 3
+  }
+]
+Traceback (most recent call last):
+  File "/workspace/scratch/d42ea66e6530/ht-r2-qualification/question_selector.py", line 70, in <module>
+    if __name__=="__main__":main()
+                            ^^^^^^
+  File "/workspace/scratch/d42ea66e6530/ht-r2-qualification/question_selector.py", line 69, in main
+    assert all(r["active_mean"]<r["random_mean"] and r["active_median"]<r["random_median"] for r in results)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

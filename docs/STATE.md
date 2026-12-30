@@ -15,3 +15,8 @@
 
 ## HT-R5 — Product depth and guided journey
 Owner approved continuation after private screenshots. New default fictional hospitality example plus custom four-binary-condition authoring; legacy paper sessions retained. Local 8 product + 5 experimental tests pass, JS syntax pass; application voice, actual Fly cron, visual/mobile QA and public policy/budget gates remain open. See docs/BUILD-R5.md. No public promotion.
+
+## HT-R6 — independent practice (2026-12-30 EST)
+- Owner-reported R5 private Sprite health and welcome screen verified after restart/cache workaround; gateway STT and scheduled qualification already proven by owner CLI. Application scheduled worker and TTS remain live-unverified.
+- Owner flagged robotic demo voice and two-person dependency. R6 learner can proceed using approved source alone; optional self teach-back/review; targeted unseen case and bounded repeat; cron prepares learning independently of outstanding questions. Fictional English TTS on demand only through existing gateway, cache and bounded attempts, no provider call during build.
+- Local 12 product + 5 experimental tests PASS; JS and preview shell syntax PASS. No human learning or real audio-quality proof. Draft preview only; owner redeploy and smoke test next. Box remains deferred; no payment, no merge or publication.

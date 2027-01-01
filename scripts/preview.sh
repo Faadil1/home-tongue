@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Owner-run authenticated preview. No public URL promotion, no new Sprite or payment.
+# Owner-run deploy to the existing Sprite. Uses Fly usage inside the existing spend limit; makes no Deepgram call.
+# HT_URL_AUTH=sprite (default) keeps the page private. HT_URL_AUTH=public is a publication: owner decision.
 set -euo pipefail
-SPRITE=${HT_SPRITE:-home-tongue}
+SPRITE=${HT_SPRITE:-home-tongue}; AUTH=${HT_URL_AUTH:-sprite}
 REV=$(git rev-parse HEAD)
+[[ $AUTH == sprite || $AUTH == public ]] || { echo 'HT_URL_AUTH must be sprite or public' >&2; exit 1; }
 [[ -z $(git status --porcelain) ]] || { echo 'Commit or stash local changes before deploying.' >&2; exit 1; }
+# A way back first: code, database and automations as they are now.
+fly sprites checkpoint create -s "$SPRITE" --comment "before ${REV:0:12}"
 # Only the application files from this exact commit; no .git, keys or local DB.
-git archive "$REV" app | fly sprites exec -s "$SPRITE" --stdin -- bash -lc 'mkdir -p /home/sprite/home-tongue && tar -xf - -C /home/sprite/home-tongue'
-fly sprites config update "$SPRITE" --url-auth sprite
+git archive "$REV" app | fly sprites exec -s "$SPRITE" --stdin -- bash -c 'mkdir -p /home/sprite/home-tongue && tar -xf - -C /home/sprite/home-tongue && printf %s "$1" > /home/sprite/home-tongue/app/REVISION' _ "$REV"
+fly sprites config update "$SPRITE" --url-auth "$AUTH"
 fly sprites services register "$SPRITE" http --port 8080 --cwd /home/sprite/home-tongue --env HT_DB=/home/sprite/home-tongue/data/home-tongue.sqlite --env HT_SECURE_COOKIE=1 --env "HT_REVISION=$REV" -- python3 -m app.server serve --port 8080
 # Register can update a running definition without replacing the loaded Python process.
 fly sprites services restart "$SPRITE" http
@@ -16,6 +20,5 @@ if ! fly sprites exec -s "$SPRITE" -- bash -lc 'set -o pipefail; for i in $(seq 
   fly sprites services logs "$SPRITE" http --no-tail || true
   exit 1
 fi
-printf '\nPreview revision: %s\n' "$REV"
+printf '\nRunning revision: %s (url auth: %s)\n' "$REV" "$AUTH"
 fly sprites info "$SPRITE"
-

@@ -12,6 +12,15 @@ RICE={'title':"Nana Rose's Sunday rice",'persona':'Nana Rose','axes':{'rice':['n
  'exception':{'when':{'pot':'thin','flame':'high'},'answer':'REVERSE','note':'Careful with my thin pot on a high flame: it scorches before it steams. Toast the rice in oil first, then add water to the knuckle.'},
  'fixture':{'text':RICE_TEXT,'seed':[2,10,12],'first':3},
  'question':'Would this kitchen need something different from the usual?'}
+# Who she is, kept apart from what she approved: never part of a rule, its hash, or an answer. Fictional, like the recipe.
+KEEPSAKE={'card':['rice','water, to the knuckle','low, till it goes quiet'],'sign':'Rose',
+ 'hello':'I wrote that card years ago. Water to the knuckle, it says. It doesn\'t say old rice or new, thin pot or heavy. Nobody ever asked me.',
+ 'memory':'That thin pot was my mother\'s. The first winter it was mine, I burned the rice three Sundays running.',
+ 'close':'Good. Now you won\'t have to burn three Sundays to find that out.'}
+def spoken(which):
+    """The only sentences that may ever be sent for synthesis in the demo. Nothing typed by a visitor can reach this list."""
+    return {'hello':KEEPSAKE['hello'],'v1':RICE_TEXT[RICE_TEXT.index('New-crop'):],'note':KEEPSAKE['memory']+' '+RICE['exception']['note'],'close':KEEPSAKE['close']}.get(which)
+LINES=('hello','v1','note','close')
 def contexts(d):return [dict(zip(d['axes'],v)) for v in itertools.product(*d['axes'].values())]
 def clean(x,n):
     if not isinstance(x,str) or not x.strip() or len(x.strip())>n:raise ValueError('Complete each field within its character limit')

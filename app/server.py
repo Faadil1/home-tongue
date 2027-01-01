@@ -13,13 +13,16 @@ NARRATION_MAX_SECONDS=40
 NARRATION_ATTEMPTS=2
 MAX_DAILY_AUDIO=50
 MAX_SESSIONS=200
+IDLE=3600
+VOICE='aura-2-athena-en' # Deepgram lists it as mature, calm, for storytelling
+OLD_VOICE='aura-2-thalia-en' # the earlier welcome sentence keeps the voice it was cached with
 SCHEMA=5
 CONTRIB={'correct','answer_question','review','answer_gap','ask_me','revoke','same_after_all'}
 DESK_ALLOWED=CONTRIB|{'boundary'}
 MAX_DESKS=3
 CHEST=6
 ASSETS={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/cloth.js':('cloth.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8'),
-  '/caprasimo.woff2':('fonts/caprasimo.woff2','font/woff2'),'/sofia.woff2':('fonts/sofia.woff2','font/woff2'),
+  '/caprasimo.woff2':('fonts/caprasimo.woff2','font/woff2'),'/sofia.woff2':('fonts/sofia.woff2','font/woff2'),'/hand.woff2':('fonts/cedarville.woff2','font/woff2'),
   # HT-R10 interface, kept as a working fallback on the same data.
   '/classic':('classic/index.html','text/html; charset=utf-8'),'/classic/app.js':('classic/app.js','text/javascript; charset=utf-8'),'/classic/style.css':('classic/style.css','text/css; charset=utf-8')}
 
@@ -32,6 +35,7 @@ def db():
     CREATE TABLE IF NOT EXISTS audio_usage(day TEXT PRIMARY KEY, count INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS demo_narration(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
     CREATE TABLE IF NOT EXISTS narration_cache(key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
+    CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, started INTEGER NOT NULL, finished INTEGER, source TEXT NOT NULL, cloths INTEGER NOT NULL DEFAULT 0, questions INTEGER NOT NULL DEFAULT 0, squares INTEGER NOT NULL DEFAULT 0, revision TEXT NOT NULL, boot TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS desks(token TEXT PRIMARY KEY, session TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(session) REFERENCES sessions(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS demo_narration_pcm(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
     ''');return c
@@ -43,10 +47,25 @@ def load(c,sid):
 
 def save(c,sid,s):c.execute('UPDATE sessions SET state=?,touched=? WHERE id=?',(core.canonical(s),core.now(),sid))
 
+def revision():
+    """The commit that is deployed: from the service, or from the file the deploy script leaves (the scheduler has no service environment)."""
+    try:return os.environ.get('HT_REVISION') or (Path(__file__).parent/'REVISION').read_text().strip() or 'unknown'
+    except OSError:return 'unknown'
+
+def room(c):
+    """A public demo must not lock out the next visitor: at capacity, the longest-idle cloths (an hour or more) make room."""
+    over=c.execute('SELECT count(*) FROM sessions').fetchone()[0]-MAX_SESSIONS+1
+    if over>0:c.execute('DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE touched<? ORDER BY touched LIMIT ?)',(core.now()-IDLE,over))
+    if c.execute('SELECT count(*) FROM sessions').fetchone()[0]>=MAX_SESSIONS:raise ValueError('Every seat is taken right now. Try again in a few minutes.')
+
+def view(c,s,who='learner'):
+    out=core.public(s,who);r=c.execute("SELECT started FROM runs WHERE source='cron_exec' AND finished IS NOT NULL AND started>=? ORDER BY started DESC LIMIT 1",(s.get('created',0),)).fetchone()
+    out['agent']['last_wake']=r['started'] if r and not s['revoked'] else None;return out
+
 def session(c,sid):
     if sid and c.execute('SELECT 1 FROM sessions WHERE id=?',(sid,)).fetchone():return sid,False
     c.execute('BEGIN IMMEDIATE')
-    if c.execute('SELECT count(*) FROM sessions').fetchone()[0]>=MAX_SESSIONS:raise ValueError('Demo capacity reached. Try later.')
+    room(c)
     sid=core.uid()+core.uid();c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(sid,core.uid(),core.canonical(core.initial(domain.RICE)),core.now()));c.commit();return sid,True
 
 def desk_hash(tok):return hashlib.sha256(tok.encode()).hexdigest()
@@ -144,8 +163,9 @@ def narration_wav(pcm, rate=NARRATION_RATE):
         w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate);w.writeframes(pcm)
     return output.getvalue()
 
-def synthesize_demo(text=core.WELCOME_TEXT):
-    req=urllib.request.Request(gateway()+'/v1/speak?model=aura-2-thalia-en&encoding=linear16&container=none&sample_rate=24000&mip_opt_out=true',data=json.dumps({'text':text}).encode(),headers={'Content-Type':'application/json'},method='POST')
+def synthesize_demo(text=core.WELCOME_TEXT,voice=OLD_VOICE):
+    if voice not in (VOICE,OLD_VOICE):raise ValueError('Unknown voice')
+    req=urllib.request.Request(gateway()+'/v1/speak?model='+voice+'&encoding=linear16&container=none&sample_rate=24000&mip_opt_out=true',data=json.dumps({'text':text}).encode(),headers={'Content-Type':'application/json'},method='POST')
     with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r:
         if r.headers.get_content_type()!='audio/l16':
             raise ValueError('Unexpected narration response audio format')
@@ -159,13 +179,31 @@ def narration_text(s,which):
     """Only fixed fictional fixture sentences may be synthesized; never user text."""
     r=core.active(s)
     if not r or s['revoked']:return None
-    if which=='v1':
-        ok=r['version']==1 and r['source']['kind']=='fictional fixture' and r['source']['media'] is None
-        return r['source']['text'] if ok and r['source']['text'] in (core.WELCOME_TEXT,domain.RICE_TEXT) else None
-    if which=='note' and core.profile(s)['title']==domain.RICE['title'] and s['versions'][0]['source']['kind']=='fictional fixture':return domain.RICE['exception']['note']
-    return None
+    if core.keepsake(s):
+        if which=='v1' and r['version']!=1:return None
+        return domain.spoken(which)
+    first=r['version']==1 and r['source']['kind']=='fictional fixture' and r['source']['media'] is None
+    return core.WELCOME_TEXT if which=='v1' and first and r['source']['text']==core.WELCOME_TEXT else None
 
-def narration_key(text):return hashlib.sha256(text.encode()).hexdigest()
+def narration_voice(text):return OLD_VOICE if text==core.WELCOME_TEXT else VOICE
+def narration_key(text):return hashlib.sha256((text if narration_voice(text)==OLD_VOICE else VOICE+'\n'+text).encode()).hexdigest()
+
+def narrate(text):
+    """Cached audio, or one bounded provider attempt. The attempt is counted before the call, so a crash can't make it free."""
+    key=narration_key(text)
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if text==core.WELCOME_TEXT:
+            for tbl in ('demo_narration','demo_narration_pcm'):
+                old=c.execute(f'SELECT data FROM {tbl} WHERE id=1').fetchone()
+                if old and old['data']:return bytes(old['data']),True
+        row=c.execute('SELECT * FROM narration_cache WHERE key=?',(key,)).fetchone()
+        if row and row['data']:return bytes(row['data']),True
+        if row and (row['attempts']>=NARRATION_ATTEMPTS or core.now()-row['last']<60):raise ValueError('Narration unavailable or already being prepared; use device voice')
+        c.execute('INSERT INTO narration_cache VALUES(?,1,?,NULL) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1,last=excluded.last',(key,core.now()));c.commit()
+    data=synthesize_demo(text,narration_voice(text))
+    with db() as c:c.execute('UPDATE narration_cache SET data=? WHERE key=?',(data,key));c.commit()
+    return data,False
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -195,17 +233,17 @@ class Handler(BaseHTTPRequestHandler):
             if re.fullmatch(r'/nana/[A-Za-z0-9_-]{20,64}',path):return self.send((ROOT/'index.html').read_bytes(),typ='text/html; charset=utf-8')
             if path in ASSETS:
                 name,kind=ASSETS[path];return self.send((ROOT/name).read_bytes(),typ=kind)
-            if path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':SCHEMA,'revision':os.environ.get('HT_REVISION','local')})
+            if path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':SCHEMA,'revision':revision()})
             with db() as c:
                 if path=='/api/state':
                     desk=self.headers.get('X-HT-Desk')
                     if desk:
-                        s,_=load(c,desk_session(c,desk));return self.send({'state':core.public(s,'desk'),'csrf':'','desk':True})
+                        s,_=load(c,desk_session(c,desk));return self.send({'state':view(c,s,'desk'),'csrf':'','desk':True})
                     sid,fresh=session(c,self.sid());s,csrf=load(c,sid);now=core.now();since=s.get('seen',now);away=[]
                     if not fresh:away=core.away(s,since)
                     if away or now-since>=30:
                         c.execute('BEGIN IMMEDIATE');s,_=load(c,sid);away=core.away(s,since) if not fresh else [];s['seen']=now;core.mark_seen(s);save(c,sid,s);c.commit()
-                    return self.send({'state':core.public(s),'csrf':csrf,'away':{'since':since,'items':away} if away else None},cookie=sid if fresh else None)
+                    return self.send({'state':view(c,s),'csrf':csrf,'away':{'since':since,'items':away} if away else None},cookie=sid if fresh else None)
                 if path=='/api/chest':
                     me=self.sid();out=[]
                     for i,x in enumerate(self.chest(me)):
@@ -223,28 +261,20 @@ class Handler(BaseHTTPRequestHandler):
         n=int(self.headers.get('Content-Length','0'))
         try:which=json.loads(self.rfile.read(n) if 0<n<=40 else b'x').get('which')
         except Exception:raise ValueError('Fixed demo narration only')
-        if which not in ('v1','note'):raise ValueError('Fixed demo narration only')
+        if which not in domain.LINES:raise ValueError('Fixed demo narration only')
         with db() as c:
             c.execute('BEGIN IMMEDIATE');s,csrf=load(c,sid)
             if not hmac.compare_digest(self.headers.get('X-HT-CSRF',''),csrf):return self.send({'error':'Invalid session authorization'},403)
             text=narration_text(s,which)
             if not text:raise ValueError('Only fixed fictional fixture sentences can be narrated')
-            key=narration_key(text)
-            if text==core.WELCOME_TEXT:
-                for tbl in ('demo_narration','demo_narration_pcm'):
-                    old=c.execute(f'SELECT data FROM {tbl} WHERE id=1').fetchone()
-                    if old and old['data']:return self.send(bytes(old['data']),typ='audio/wav')
-            row=c.execute('SELECT * FROM narration_cache WHERE key=?',(key,)).fetchone()
-            if row and row['data']:return self.send(bytes(row['data']),typ='audio/wav')
-            if row and (row['attempts']>=NARRATION_ATTEMPTS or core.now()-row['last']<60):raise ValueError('Narration unavailable or already being prepared; use device voice')
-            c.execute('INSERT INTO narration_cache VALUES(?,1,?,NULL) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1,last=excluded.last',(key,core.now()));c.commit()
-        try:data=synthesize_demo(text)
+        try:data,_=narrate(text)
+        except ValueError as e:
+            if 'already being prepared' in str(e):raise
+            return self.send({'error':'Demo narration unavailable; use device voice'},503)
         except Exception as e:
             import sys
             print('Narration failure:',type(e).__name__,getattr(e,'code',''),file=sys.stderr,flush=True)
             return self.send({'error':'Demo narration unavailable; use device voice'},503)
-        with db() as c:
-            c.execute('UPDATE narration_cache SET data=? WHERE key=?',(data,key));c.commit()
         return self.send(data,typ='audio/wav')
     def do_POST(self):
         try:
@@ -276,14 +306,14 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(rid,str) or not re.fullmatch('[a-f0-9-]{16,64}',rid):raise ValueError('Request ID required')
                     sig=core.digest(p);prior=s['requests'].get(rid)
                     if prior and prior['hash']!=sig:raise ValueError('Request ID reused with different input')
-                    if prior:return self.send({'state':core.public(s,who),'result':prior['result']})
+                    if prior:return self.send({'state':view(c,s,who),'result':prior['result']})
                     if len(s['requests'])>=120 and action!='revoke':raise ValueError('Demo action quota reached')
                     if s['revoked'] and action not in ('boundary','create_skill','open_cloth'):raise ValueError('This source is withdrawn; start a fresh session in another private window')
                     if who=='desk' and action not in DESK_ALLOWED:raise PermissionError('Not available from a desk link')
                     if action=='open_cloth':
                         ids=self.chest(sid);i=p.get('index')
                         if who!='learner' or type(i) is not int or not 0<=i<len(ids):raise ValueError('That cloth is not in this chest')
-                        other,other_csrf=load(c,ids[i]);c.commit();return self.send({'state':core.public(other),'csrf':other_csrf,'result':{'opened':True}},cookie=ids[i],chest=ids)
+                        other,other_csrf=load(c,ids[i]);c.commit();return self.send({'state':view(c,other),'csrf':other_csrf,'result':{'opened':True}},cookie=ids[i],chest=ids)
                     if action=='create_skill':
                         if p.get('approved') is not True:raise ValueError('Explicit contributor approval required')
                         if p.get('template')=='welcome':new=core.initial(domain.WELCOME)
@@ -291,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                         elif p.get('template')=='custom':
                             d=domain.custom(p);source=domain.clean(p.get('source'),1000);new=core.initial(d,source,seed=False)
                         else:raise ValueError('Unknown practice template')
-                        if c.execute('SELECT count(*) FROM sessions').fetchone()[0]>=MAX_SESSIONS:raise ValueError('Demo capacity reached')
+                        save(c,sid,s);room(c)
                         new_sid=core.uid()+core.uid();new_csrf=core.uid();recording=None
                         if p.get('template')=='custom' and p.get('clip'):
                             recording=c.execute('SELECT data,transcript FROM clips WHERE id=? AND session=?',(p['clip'],sid)).fetchone()
@@ -303,18 +333,19 @@ class Handler(BaseHTTPRequestHandler):
                             if p['clip'] in core.canonical(s):raise ValueError('Record a new source for this practice')
                             c.execute('INSERT INTO clips VALUES(?,?,?,?)',(clip_id,new_sid,recording['data'],recording['transcript']))
                             c.execute('DELETE FROM clips WHERE id=? AND session=?',(p['clip'],sid))
-                        c.commit();return self.send({'state':core.public(new),'csrf':new_csrf,'result':{'created':True}},cookie=new_sid,chest=self.chest(sid,new_sid))
+                        c.commit();return self.send({'state':view(c,new),'csrf':new_csrf,'result':{'created':True}},cookie=new_sid,chest=self.chest(sid,new_sid))
                     result=apply(s,action,p,c,sid,who)
                     if action!='revoke':s['requests'][rid]={'hash':sig,'result':{'created':True} if action=='desk_link' else result}
                     if who!='desk':
                         news=core.away(s,s.get('seen',0))
                         s['seen']=core.now()
                         if not any(x['source'] in ('cron_exec','linked_desk') for x in news):core.mark_seen(s)
-                    save(c,sid,s);c.commit();return self.send({'state':core.public(s,who),'result':result})
+                    save(c,sid,s);c.commit();return self.send({'state':view(c,s,who),'result':result})
                 else:return self.send({'error':'Not found'},404)
             # Provider call outside SQLite lock. Fail honestly; quota counts attempts.
             try:result=transcribe(data)
             except Exception:return self.send({'error':'Voice service unavailable. Use the text field or retry later.'},503)
+            if self.headers.get('X-HT-Purpose')=='answer':return self.send({'id':None,'transcript':result['transcript'],'gateway':'live','kept':False}) # a spoken choice is read once and not stored
             with db() as c:
                 c.execute('BEGIN IMMEDIATE');s,_=load(c,sid)
                 if s['revoked']:raise ValueError('Source withdrawn while audio was processing')
@@ -323,21 +354,56 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:self.send({'error':'Malformed request'},400)
         except Exception as e:self.handle_error(e)
 
+def boot():
+    try:return Path('/proc/sys/kernel/random/boot_id').read_text().strip()[:8]
+    except OSError:return 'unknown'
+
 def scheduled(source):
+    """One worker run. The receipt is written even when there was nothing useful to do, and says how it was started."""
     with db() as c:
-        c.execute('BEGIN IMMEDIATE');c.execute('DELETE FROM sessions WHERE touched<?',(core.now()-86400*7,));n=0
+        c.execute('BEGIN IMMEDIATE');run=core.uid();began=core.now()
+        c.execute('INSERT INTO runs VALUES(?,?,NULL,?,0,0,0,?,?)',(run,began,source,revision()[:40],boot()))
+        c.execute('DELETE FROM sessions WHERE touched<?',(core.now()-86400*7,));n=q=m=seen=0
         for row in c.execute('SELECT id,state FROM sessions').fetchall():
-            s=json.loads(row['state'])
+            s=json.loads(row['state']);seen+=1;k=len(s['receipts'])
             before=core.canonical(s)
             if core.tick(s,source):n+=1
-            if core.canonical(s)!=before:save(c,row['id'],s)
-        c.commit();print(json.dumps({'source':source,'queued':n,'at':core.now()}))
+            q+=sum(r['kind']=='question_queued' for r in s['receipts'][k:]);m+=sum(r['kind']=='practice_prepared' for r in s['receipts'][k:])
+            if core.canonical(s)!=before:c.execute('UPDATE sessions SET state=? WHERE id=?',(core.canonical(s),row['id'])) # the agent's work is not a visit: it doesn't extend a cloth's seven days
+        c.execute('UPDATE runs SET finished=?,cloths=?,questions=?,squares=? WHERE id=?',(core.now(),seen,q,m,run));c.execute('DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY started DESC LIMIT 200)')
+        c.commit();print(json.dumps({'run':run,'source':source,'queued':n,'questions':q,'squares':m,'cloths':seen,'at':began}))
+
+def receipts():
+    """Read-only evidence for the owner: recent runs, and the invariants a repeated run must not break. No visitor text."""
+    with db() as c:
+        twice=0
+        for row in c.execute('SELECT state FROM sessions').fetchall():
+            s=json.loads(row['state']);twice+=any(sum(x['status']=='PENDING' for x in s[k])>1 for k in ('missions','questions'))
+        print(json.dumps({'state_schema':SCHEMA,'boot':boot(),'now':core.now(),'cloths':c.execute('SELECT count(*) FROM sessions').fetchone()[0],'cloths_with_duplicate_work':twice,
+          'audio_today':(c.execute('SELECT count FROM audio_usage WHERE day=?',(time.strftime('%Y-%m-%d',time.gmtime()),)).fetchone() or [0])[0],
+          'runs':[dict(r) for r in c.execute('SELECT * FROM runs ORDER BY started DESC LIMIT 20')]},indent=1))
+
+def voice(a):
+    """Owner's voice check. Without --speak or --listen it makes no provider call and costs nothing."""
+    with db() as c:rows={r['key']:r for r in c.execute('SELECT key,attempts,length(data) AS size FROM narration_cache')}
+    plan=[]
+    for w in domain.LINES:
+        t=domain.spoken(w);r=rows.get(narration_key(t));plan.append({'line':w,'chars':len(t),'cached':bool(r and r['size']),'attempts':r['attempts'] if r else 0})
+    due=sum(x['chars'] for x in plan if not x['cached'])
+    print(json.dumps({'voice':VOICE,'lines':plan,'characters_to_pay_for':due,'list_price_usd':round(due*.03/1000,4)},indent=1))
+    if a.speak:
+        text=domain.spoken(a.speak);data,cached=narrate(text);print(json.dumps({'line':a.speak,'from_cache':cached,'seconds':round(validate_wave(data),2),'sha256':hashlib.sha256(data).hexdigest()[:16]}))
+    if a.listen:
+        r=rows.get(narration_key(domain.spoken(a.listen)))
+        if not r or not r['size']:raise SystemExit('Speak that line first; only cached audio is sent back for transcription.')
+        data,_=narrate(domain.spoken(a.listen));x=transcribe(data);norm=lambda t:re.sub(r'[^a-z ]','',t.lower().replace('-',' ')).split();a1,b1=norm(domain.spoken(a.listen)),norm(x['transcript'])
+        print(json.dumps({'line':a.listen,'transcript':x['transcript'],'confidence':x['confidence'],'words_heard':sum(w in b1 for w in a1),'words_spoken':len(a1),'request_id':x['request_id']}))
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('command',choices=['serve','cron']);p.add_argument('--port',type=int,default=8080);a=p.parse_args()
-    if a.command=='cron':scheduled('cron_exec')
+    p=argparse.ArgumentParser();p.add_argument('command',choices=['serve','cron','receipts','voice']);p.add_argument('--port',type=int,default=8080);p.add_argument('--by-hand',action='store_true',help='cron: log this run as started by a person');p.add_argument('--speak',choices=domain.LINES);p.add_argument('--listen',choices=domain.LINES);a=p.parse_args()
+    if a.command=='cron':scheduled('manual_cli' if a.by_hand else 'cron_exec')
+    elif a.command=='receipts':receipts()
+    elif a.command=='voice':voice(a)
     else:
         with db():pass
         ThreadingHTTPServer(('0.0.0.0',a.port),Handler).serve_forever()
-
-

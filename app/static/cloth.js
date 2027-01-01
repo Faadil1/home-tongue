@@ -1,5 +1,5 @@
 'use strict';
-/* Home Tongue, HT-R12. Handcrafted indigo-dyed woven cloth rendered thread by thread.
+/* Home Tongue, HT-R13. Handcrafted indigo-dyed woven cloth rendered thread by thread.
    16 squares in mirrored (Gray) order so folding any condition lays its two sides exactly together.
    Visual grammar (never colour alone):
      - Burnished gold weave / diamond border: human-confirmed knowledge
@@ -21,6 +21,7 @@ const Cloth = (() => {
   const SP = 12, G = 3, M = 8, FR = 7.5, GRAY = [[0, 0], [0, 1], [1, 1], [1, 0]];
   let cv, cx, fx, fc, hooks = {}, dpr = 1, stage = { x: 0, y: 0, w: 1, h: 1 }, W = 48, H = 36, TW = 0, TH = 0, portrait = false;
   let hem = false, axes = [], motif = 'rice', cells = [], patches = [], vis = { c: [0, 1, 2, 3], r: [0, 1, 2, 3] }, foldAnim = null, back = false;
+  let tens = null, tensT = null, tail = null, prick = null;
   let cam = { s: 3, x: 0, y: 0, rot: 0 }, camT = null, raf = 0, dirty = true, base = null, backBase = null, cache = new Map(), drag = null;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const rnd = n => { let s = (n * 7919 + 13) | 0; if (s <= 0) s = 17; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
@@ -348,17 +349,39 @@ const Cloth = (() => {
     }
   }
 
-  function crosses(g, w, h, prog = 1) {
-    const n = 3, s = Math.min(w, h) * .16, lw = Math.max(10, w / 38);
+  /* three stitches per square. Slack until somebody pulls: t = 0 loops, t = 1 tight */
+  function crosses(g, x, y, w, h, t) {
+    const q = Math.min(w, h) * .16, lw = Math.max(.9, w / 42), sl = (1 - t) * q * 1.15;
     g.lineCap = 'round';
-    for (let k = 0; k < n; k++) {
-      if (prog * n <= k) break;
-      const x = w / 2 + (k - 1) * s * 2.55, y = h / 2;
-      for (const [o, col, lw2] of [[6, 'rgba(4,6,26,.55)', lw + 1], [0, '#f0422e', lw], [-1.5, '#ff9887', lw * .3]]) {
-        g.strokeStyle = col; g.lineWidth = lw2;
-        g.beginPath(); g.moveTo(x - s * .8 + o, y + s * 1.48 + o); g.lineTo(x + s * .8 + o, y - s * 1.48 + o); g.stroke();
+    for (let k = -1; k < 2; k++) {
+      const X = x + w / 2 + k * q * 2.55, Y = y + h / 2, ax = X - q * .8, ay = Y + q * 1.48, bx = X + q * .8, by = Y - q * 1.48;
+      g.fillStyle = 'rgba(3,5,20,.75)'; g.beginPath(); g.arc(ax, ay, lw * .8, 0, 7); g.arc(bx, by, lw * .8, 0, 7); g.fill();
+      for (const [o, col, l] of [[lw * .5, 'rgba(4,6,26,.55)', lw * 1.1], [0, '#f0422e', lw], [-lw * .15, '#ffa08f', lw * .3]]) {
+        g.strokeStyle = col; g.lineWidth = l; g.beginPath(); g.moveTo(ax + o, ay + o);
+        g.bezierCurveTo(ax + sl * 1.5 + o, ay - q * .5 + sl * .7 + o, bx + sl * 1.3 + o, by + q * .9 + sl + o, bx + o, by + o); g.stroke();
       }
     }
+  }
+  /* the one thread, running on from square to square and out to the needle */
+  function drawRun(g, now) {
+    const on = cells.filter(c => c.cross); if (!on.length || tens === null || folded().length) return;
+    const pts = on.map(c => { const q = rc(c.i); return { r: q.r, c: q.c, x: cellX(q.c) + W / 2, y: cellY(q.r) + H / 2 }; }).sort((a, b) => a.r - b.r || (a.r % 2 ? b.c - a.c : a.c - b.c)), q = Math.min(W, H) * .16, loose = 1 - tens;
+    const P = pts.flatMap((p, n) => { const back = n && pts[n - 1].r === p.r && pts[n - 1].c > p.c, L = [p.x - q * 3.35, p.y + q * 1.48], R = [p.x + q * 3.35, p.y - q * 1.48]; return back ? [R, L] : [L, R]; });
+    if (tail) P.push(tail);
+    g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const [o, col, l] of [[1.1, 'rgba(3,5,20,.5)', 1.5], [0, '#e6422e', 1.15], [-.2, 'rgba(255,190,175,.8)', .32]]) {
+      g.strokeStyle = col; g.lineWidth = l; g.beginPath();
+      for (let k = 1; k < P.length; k += 2) { if (!P[k + 1]) break; const [x0, y0] = P[k], [x1, y1] = P[k + 1], d = Math.hypot(x1 - x0, y1 - y0), sag = loose * Math.min(34, d * .36) + 1, sway = loose * 2 * Math.sin(now / 420 + k); g.moveTo(x0 + o, y0 + o); g.bezierCurveTo(x0 + (x1 - x0) * .2 + sag * .8 + sway + o, y0 + (y1 - y0) * .25 + sag + o, x0 + (x1 - x0) * .75 - sag * .5 + sway + o, y0 + (y1 - y0) * .8 + sag + o, x1 + o, y1 + o); }
+      g.stroke();
+    }
+    g.restore();
+  }
+  /* what the thread doesn't reach goes quiet as it tightens */
+  function hush(g) {
+    if (!tens || folded().length || !cells.some(c => c.cross || c.lit)) return;
+    g.fillStyle = `rgba(7,9,26,${.62 * tens})`;
+    for (const c of cells) if (!c.cross && !c.lit) { const q = rc(c.i); g.fillRect(cellX(q.c) - .5, cellY(q.r) - .5, W + 1, H + 1); }
+    g.save(); g.globalCompositeOperation = 'lighter'; for (const c of cells) if (c.cross || c.lit) { const q = rc(c.i); g.fillStyle = `rgba(90,40,16,${.3 * tens})`; g.fillRect(cellX(q.c), cellY(q.r), W, H); } g.restore();
   }
 
   function overlay(kind, i, extra) {
@@ -366,7 +389,6 @@ const Cloth = (() => {
     if (cache.has(k)) return cache.get(k);
     const c = mk(W * SP, H * SP), g = c.getContext('2d'), w = c.width, h = c.height;
     if (kind === 'ok' || kind === 'loose') running(g, w, h, kind === 'loose', i);
-    if (kind === 'cross') crosses(g, w, h);
     if (kind === 'plan') {
       chalkLine(g, [[22, 54], [22, 22], [58, 22]], 6, .88, i);
       chalkLine(g, [[w - 58, h - 22], [w - 22, h - 22], [w - 22, h - 54]], 6, .88, i);
@@ -422,9 +444,9 @@ const Cloth = (() => {
       return;
     }
     draw(sprite(sp));
-    if (partial) { if (c.cross) draw(overlay('cross', 0)); return; }
+    if (partial) { if (c.cross) crosses(g, x, y, W, H, 1); return; }
     if (c.doubt) draw(overlay(c.doubt, 0)); else if (c.trace) draw(overlay('trace', 0));
-    if (c.cross) draw(overlay('cross', 0));
+    if (c.cross) crosses(g, x, y, W, H, tens ?? 1);
     if (c.sash) draw(overlay(c.sash, c.i));
     if (c.plan) draw(overlay('plan', c.i));
     if (c.ask) draw(overlay('ask', c.i));
@@ -506,6 +528,7 @@ const Cloth = (() => {
       g.restore();
     }
     for (const r of vis.r) for (const c of vis.c) { const k = cells[at(r, c)]; if (k) drawCell(g, k, now); }
+    hush(g); drawRun(g, now);
   }
 
   function drawPatches(g) {
@@ -592,7 +615,7 @@ const Cloth = (() => {
     apply(cx); cx.imageSmoothingQuality = 'high';
     if (back) drawBack(cx);
     else if (foldAnim) {
-      const f = foldAnim, t = Math.min(1, (now - f.t0) / f.dur), e = ease(f.open ? 1 - t : t), th = e * Math.PI;
+      const f = foldAnim, t = Math.min(1, (now - f.t0) / f.dur), e = f.hint ? Math.sin(Math.PI * t) ** 2 * .2 : ease(f.open ? 1 - t : t), th = e * Math.PI;
       const full = bounds(f.wide), keep = bounds(f.narrow);
       if (!f.img) { f.img = mk(cv.width, cv.height); const g = f.img.getContext('2d'); apply(g); const v = vis; vis = f.wide; drawFlat(g, now); vis = v; }
       const px = x => (X + (x - cam.x) * cam.s) * dpr, py = y => (Y + (y - cam.y) * cam.s) * dpr;
@@ -631,6 +654,8 @@ const Cloth = (() => {
       if (t >= 1) { const d = f.done; foldAnim = null; d(); dirty = true; }
     } else { drawFlat(cx, now); drawPatches(cx); }
     if (cells.some(c => c.anim)) more = true;
+    if (tensT) { const t = Math.min(1, (now - tensT.t0) / tensT.dur); tens = tensT.a + (tensT.b - tensT.a) * ease(t); more = true; tensT.each?.(tens); if (t >= 1) { const d = tensT; tensT = null; if (d.end) tens = null; d.done(); dirty = true; } }
+    else if (tens !== null && tens < .98 && !reduce.matches && cells.some(c => c.cross)) more = true;
 
     fc.setTransform(dpr, 0, 0, dpr, 0, 0);
     fc.clearRect(0, 0, innerWidth, innerHeight);
@@ -648,7 +673,33 @@ const Cloth = (() => {
       fc.strokeStyle = '#fff'; fc.lineWidth = 2; fc.beginPath(); fc.moveTo(2, -1); fc.lineTo(40, -1); fc.stroke();
       fc.restore();
     }
+    if (prick) { more = true; if (drawPrick(now)) { const d = prick.done; prick = null; d(); dirty = true; } }
     if (more || dirty) { dirty = false; if (more) kick(); }
+  }
+
+  /* the needle goes down through every layer that is really there, and comes back up once */
+  function steel(x, y, a, from, to, L, k) {
+    fc.save(); fc.translate(x, y); fc.rotate(a); const A = from * L, B = to * L; if (B - A < 1) { fc.restore(); return; }
+    fc.lineCap = 'round'; const q = fc.createLinearGradient(0, -5 * k, 0, 5 * k); q.addColorStop(0, '#fff'); q.addColorStop(.45, '#cfd6e2'); q.addColorStop(1, '#5d6579');
+    fc.fillStyle = q; fc.beginPath(); fc.moveTo(A, -Math.min(5, 1 + A * .06) * k); fc.lineTo(B, -4.6 * k); fc.quadraticCurveTo(B + 7 * k, 0, B, 4.6 * k); fc.lineTo(A, Math.min(5, 1 + A * .06) * k); fc.closePath(); fc.fill();
+    if (B > L * .9) { fc.fillStyle = '#2a1206'; fc.beginPath(); fc.ellipse(L * .93, 0, 12 * k, 1.7 * k, 0, 0, 7); fc.fill(); }
+    fc.restore();
+  }
+  function drawPrick(now) {
+    const p = prick, c = cells[p.i], q = rc(c.i), S = cam.s, px = x => stage.x + stage.w / 2 + (x - cam.x) * S, py = y => stage.y + stage.h / 2 + (y - cam.y) * S, u = Math.min(W, H) * .16;
+    const ex = px(cellX(q.c) + W / 2 - u * .8), ey = py(cellY(q.r) + H / 2 + u * 1.48), ox = px(cellX(q.c) + W / 2 + u * .8), oy = py(cellY(q.r) + H / 2 - u * 1.48), k = Math.max(.7, Math.min(1.9, S / 7)), L = Math.min(330, stage.h * .6), a = -1.12;
+    const t = now - p.t0, T1 = 620, T2 = p.n * 300, T3 = 760, yarn = (x0, y0, x1, y1, sag) => { for (const [o, col, l] of [[3 * k, 'rgba(3,5,20,.45)', 6 * k], [0, '#e6422e', 5 * k], [-k, 'rgba(255,190,175,.8)', 1.4 * k]]) { fc.strokeStyle = col; fc.lineWidth = l; fc.beginPath(); fc.moveTo(x0 + o, y0 + o); fc.quadraticCurveTo((x0 + x1) / 2 + o, (y0 + y1) / 2 + sag + o, x1 + o, y1 + o); fc.stroke(); } };
+    fc.lineCap = 'round'; const eye = (x, y, r) => [x + Math.cos(a) * r, y + Math.sin(a) * r];
+    if (t < T1 + T2) {
+      const air = t < T1 ? (1 - ease(t / T1)) * L * .9 : 0, deep = t < T1 ? 0 : (t - T1) / T2, n = deep ? Math.min(p.n, Math.floor(deep * p.n) + 1) : 0, f = deep * p.n % 1, d = n ? Math.min(.94, (n - 1 + Math.min(1, f * 1.8)) / p.n * .94) : 0, [tx, ty] = eye(ex, ey, air), [hx, hy] = eye(tx, ty, L * (.93 - d));
+      fc.fillStyle = `rgba(3,5,20,${.3 * (1 - air / L)})`; fc.beginPath(); fc.ellipse(ex + 5, ey + 7, 20 * k, 7 * k, .3, 0, 7); fc.fill();
+      yarn(hx, hy, stage.x + stage.w * .82, stage.y - 40, 90); steel(tx, ty, a, 0, 1 - d, L, k);
+      if (n) { if (p.at !== n) { p.at = n; p.each?.(n); } fc.font = `${Math.round(30 * Math.min(1.3, k))}px Caprasimo, serif`; fc.textAlign = 'right'; const s = `${n} ${n === 1 ? 'layer' : 'layers'}`; fc.strokeStyle = 'rgba(8,11,30,.9)'; fc.lineWidth = 8; fc.lineJoin = 'round'; fc.strokeText(s, ex - 20 * k, ey + 12 * k); fc.fillStyle = '#fbf2de'; fc.fillText(s, ex - 20 * k, ey + 12 * k); }
+      return false;
+    }
+    const e = ease(Math.min(1, (t - T1 - T2) / T3)), out = e * L * 1.5, [hx, hy] = eye(ox, oy, out);
+    yarn(ex, ey, ox, oy, 0); if (e > .02) { yarn(ox, oy, ...eye(ox, oy, Math.max(0, out - L)), 0); steel(...eye(ox, oy, Math.max(0, out - L)), a, Math.max(0, 1 - out / L), 1, L, k); }
+    return e >= 1;
   }
 
   const kick = () => { if (!raf) raf = requestAnimationFrame(frame); }, redraw = () => { dirty = true; kick(); };
@@ -663,46 +714,41 @@ const Cloth = (() => {
   const strips = (a, b) => a && b ? [1] : a ? [0, 1] : b ? [1, 2] : [0, 1, 2, 3];
   const visFor = s => ({ r: strips(s.includes(0), s.includes(1)), c: strips(s.includes(2), s.includes(3)) });
 
+  /* evening: one lamp over the table, the room falling away from it */
   function light(el) {
-    const c = el, w = c.width = 800, h = c.height = 500, g = c.getContext('2d');
-    g.fillStyle = '#d4a68b'; g.fillRect(0, 0, w, h);
-    g.filter = 'blur(10px)'; g.fillStyle = '#fff'; g.save();
-    g.transform(1, .12, -.45, 1, 190, -40);
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) g.fillRect(i * 205, j * 290, 190, 272);
-    g.restore();
-    g.fillStyle = 'rgba(188,132,102,.55)';
-    const r = rnd(21);
-    for (const [bx, by, n] of [[690, 30, 15], [60, 430, 12]]) for (let i = 0; i < n; i++) {
-      const a = r() * 6.3, d = 30 + r() * 150;
-      g.save(); g.translate(bx + Math.cos(a) * d, by + Math.sin(a) * d * .8); g.rotate(a + r());
-      g.beginPath(); g.ellipse(0, 0, 46 + r() * 24, 10 + r() * 8, 0, 0, 7); g.fill(); g.restore();
-    }
-    g.filter = 'none';
+    const w = el.width = 480, h = el.height = 300, g = el.getContext('2d'), q = g.createRadialGradient(w * .36, h * .36, 20, w * .42, h * .46, w * .68);
+    q.addColorStop(0, '#fff6e4'); q.addColorStop(.42, '#f6d9b2'); q.addColorStop(.72, '#9a6b4b'); q.addColorStop(1, '#43271c'); g.fillStyle = q; g.fillRect(0, 0, w, h);
   }
 
+  /* a kitchen table, drawn plank by plank; the things around its edge are out of focus because they are drawn very small */
   function plaster(c) {
-    const w = c.width = innerWidth, h = c.height = innerHeight, g = c.getContext('2d'), r = rnd(3);
-    g.fillStyle = '#ebae68'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < w * h / 11000; i++) {
-      const x = r() * w, y = r() * h, R = 70 + r() * 270;
-      const q = g.createRadialGradient(x, y, 0, x, y, R);
-      q.addColorStop(0, r() < .52 ? 'rgba(255,220,162,.19)' : 'rgba(176,84,32,.11)');
-      q.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = q; g.fillRect(x - R, y - R, 2 * R, 2 * R);
+    const w = c.width = innerWidth, h = c.height = innerHeight, g = c.getContext('2d'), r = rnd(11), n = Math.max(3, Math.round(h / 190)), ph = h / n;
+    for (let i = 0; i < n; i++) {
+      const y = i * ph, base = ['#5a331c', '#613820', '#532e19', '#5d351d'][i % 4]; g.fillStyle = base; g.fillRect(0, y, w, ph + 1);
+      g.save(); g.beginPath(); g.rect(0, y, w, ph); g.clip();
+      const kx = r() * w, ky = y + ph * (.3 + r() * .4), kr = 10 + r() * 14, knot = r() < .6;
+      for (let k = 0; k < ph * .75; k++) {
+        const Y = y + r() * ph, dark = r() < .62; g.strokeStyle = dark ? `rgba(28,11,4,${.08 + r() * .22})` : `rgba(214,142,84,${.04 + r() * .1})`; g.lineWidth = .6 + r() * 1.8; g.beginPath();
+        for (let x = -20; x <= w + 40; x += 46) { const d = knot ? Math.exp(-((x - kx) ** 2) / (kr * kr * 22)) * Math.sign(Y - ky || 1) * kr * 1.15 * Math.exp(-Math.abs(Y - ky) / (kr * 2.6)) : 0, yy = Y + d + Math.sin(x * .004 + i * 9) * 5 + Math.sin(x * .013 + Y) * 1.2; x < 0 ? g.moveTo(x, yy) : g.lineTo(x, yy); } g.stroke();
+      }
+      if (knot) { const q = g.createRadialGradient(kx, ky, 1, kx, ky, kr); q.addColorStop(0, 'rgba(20,7,2,.85)'); q.addColorStop(.7, 'rgba(48,20,8,.6)'); q.addColorStop(1, 'rgba(48,20,8,0)'); g.fillStyle = q; g.beginPath(); g.ellipse(kx, ky, kr * 1.5, kr * .8, 0, 0, 7); g.fill(); }
+      g.restore(); g.fillStyle = 'rgba(14,5,1,.72)'; g.fillRect(0, y, w, 2.5); g.fillStyle = 'rgba(236,166,104,.16)'; g.fillRect(0, y + 2.5, w, 1.5);
     }
-    // subtle warm lime-plaster mineral flecks
-    for (let i = 0; i < w * h / 280; i++) {
-      g.fillStyle = r() < .5 ? 'rgba(255,240,208,.17)' : 'rgba(92,38,10,.12)';
-      g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r());
-    }
+    const q = g.createRadialGradient(w * .38, h * .4, 40, w * .42, h * .45, Math.max(w, h) * .62); q.addColorStop(0, 'rgba(255,176,92,.42)'); q.addColorStop(.5, 'rgba(232,128,58,.14)'); q.addColorStop(1, 'rgba(12,4,2,.42)'); g.fillStyle = q; g.fillRect(0, 0, w, h);
+    const K = 14, t = mk(w / K, h / K), o = t.getContext('2d'), W2 = w / K, H2 = h / K, R = Math.min(W2, H2); // props, thumbnail-sized
+    const disc = (x, y, rx, col, ry = rx) => { o.fillStyle = col; o.beginPath(); o.ellipse(x, y, rx, ry, 0, 0, 7); o.fill(); };
+    disc(W2 * .01 + 1, H2 * 1.06 + 1.5, R * .2, 'rgba(10,3,0,.55)'); disc(0, H2 * 1.06, R * .19, '#a3937c'); disc(0, H2 * 1.06, R * .165, '#3c4c68'); disc(0, H2 * 1.06, R * .145, '#cdbf9f'); // a bowl of rice
+    disc(W2 * .99 + 1, -H2 * .02 + 2, R * .36, 'rgba(10,3,0,.6)'); disc(W2 * .99, -H2 * .02, R * .35, '#2c2f38'); disc(W2 * .99, -H2 * .02, R * .31, '#16181f'); o.strokeStyle = 'rgba(255,214,160,.5)'; o.lineWidth = .7; o.beginPath(); o.arc(W2 * .99, -H2 * .02, R * .34, 1.9, 2.9); o.stroke(); // the thin pot
+    g.imageSmoothingQuality = 'high'; g.filter = 'blur(7px)'; g.drawImage(t, 0, 0, w, h); g.filter = 'none';
   }
 
   return {
     init(canvas, fxCanvas, h) { cv = canvas; fx = fxCanvas; cx = cv.getContext('2d'); fc = fx.getContext('2d'); hooks = h; },
     light, plaster, rc, at, reduce,
     layout(rect, isPortrait) {
-      dpr = Math.min(2, devicePixelRatio || 1); stage = rect;
-      for (const c of [cv, fx]) { c.width = innerWidth * dpr; c.height = innerHeight * dpr; }
+      dpr = Math.min(2, devicePixelRatio || 1); const ox = stage.x + stage.w / 2, oy = stage.y + stage.h / 2; stage = rect;
+      if (base && !reduce.matches) { const dx = (stage.x + stage.w / 2 - ox) / cam.s, dy = (stage.y + stage.h / 2 - oy) / cam.s; cam = { ...cam, x: cam.x + dx, y: cam.y + dy }; } // the frame moved, the cloth didn't: the next look() carries it over
+      for (const c of [cv, fx]) { const a = Math.round(innerWidth * dpr), b = Math.round(innerHeight * dpr); if (c.width !== a || c.height !== b) { c.width = a; c.height = b; } }
       if (foldAnim) foldAnim.img = null;
       const w = isPortrait ? 36 : 48, hh = isPortrait ? 40 : 36;
       if (w !== W || !base || portrait !== isPortrait) {
@@ -725,8 +771,9 @@ const Cloth = (() => {
     update(i, p) { Object.assign(cells[i], p); redraw(); },
     get folds() { return folded(); },
     reps: () => vis.r.flatMap(r => vis.c.map(c => at(r, c))),
-    setFolds(s) { vis = visFor(s); redraw(); },
+    setFolds(s) { if (foldAnim?.hint) foldAnim = null; tens = null; tensT?.done(); tensT = null; tail = null; if (prick) { const d = prick.done; prick = null; d(); } vis = visFor(s); redraw(); },
     fold(s, dur = 900) {
+      if (foldAnim?.hint) foldAnim = null;
       const from = vis, to = visFor(s), open = to.r.length * to.c.length > from.r.length * from.c.length, v = to.r.length !== from.r.length;
       if (from.r.length * from.c.length === to.r.length * to.c.length) return Promise.resolve();
       if (reduce.matches) { vis = to; redraw(); return Promise.resolve(); }
@@ -751,14 +798,25 @@ const Cloth = (() => {
       if (where === 'all' || where === 'back') {
         b = { x0: 0, y0: -FR, x1: TW, y1: TH + FR };
         if (where === 'all') { rot = folded().length ? 0 : -.014; patches.forEach((_, n) => { const p = patchBox(n); b.x1 = Math.max(b.x1, p.x + p.w); b.y1 = Math.max(b.y1, p.y + p.h); }); }
-      } else if (where === 'packet') { b = bounds(vis); fill = folded().length ? .82 : .95; rot = 0; }
+      } else if (where === 'packet' || where.folds) { const v = where.folds ? visFor(where.folds) : vis, n = v.r.length * v.c.length; b = bounds(v); fill = n < 16 ? .9 : .95; rot = n < 16 ? -.01 : 0; }
       else if (where.patch !== undefined) { const p = patchBox(where.patch); b = { x0: p.x - 60, x1: p.x + p.w + 8, y0: p.y - 30, y1: p.y + p.h + 20 }; }
-      else { const q = rc(where.cell); b = { x0: cellX(q.c), x1: cellX(q.c) + W, y0: cellY(q.r), y1: cellY(q.r) + H }; fill = portrait ? .72 : .84; }
+      else { const q = rc(where.cell); b = { x0: cellX(q.c), x1: cellX(q.c) + W, y0: cellY(q.r), y1: cellY(q.r) + H }; fill = where.fill || (portrait ? .72 : .84); }
       const s = Math.min(stage.w * fill / (b.x1 - b.x0), stage.h * fill / (b.y1 - b.y0), 17);
       const B = { s, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, rot };
       if (!dur || reduce.matches) { cam = B; const was = camT; camT = null; redraw(); was?.done(); hooks.moved?.(); return Promise.resolve(); }
       return new Promise(done => { camT?.done(); camT = { a: { ...cam }, b: B, t0: performance.now(), dur, done }; kick(); });
     },
+    /* an edge lifts and settles: this cloth folds here */
+    hint(s) {
+      if (foldAnim || reduce.matches || camT) return; const to = visFor(s); if (to.r.length * to.c.length >= vis.r.length * vis.c.length) return;
+      foldAnim = { t0: performance.now(), dur: 1300, wide: vis, narrow: to, v: to.r.length !== vis.r.length, hint: true, done() { } }; kick();
+    },
+    endHint() { if (foldAnim?.hint) { foldAnim = null; redraw(); } },
+    pierce(i, n, each) { if (reduce.matches) return Promise.resolve(); return new Promise(done => { prick = { i, n, each, done, t0: performance.now(), at: 0 }; kick(); }); },
+    /* 0 slack, 1 tight, null no thread in hand. `to` is where the thread leaves the cloth, in screen pixels */
+    tension(v, to) { tensT = null; tens = v; if (to) tail = [(to.x - stage.x - stage.w / 2) / cam.s + cam.x, (to.y - stage.y - stage.h / 2) / cam.s + cam.y]; else if (to === null) tail = null; redraw(); },
+    draw(to, dur, each, end) { if (reduce.matches || tens === null) { tens = end ? null : to; redraw(); return Promise.resolve(); } return new Promise(done => { const was = tensT; tensT = { a: tens, b: to, t0: performance.now(), dur, each, end, done }; was?.done(); kick(); }); },
+    get tens() { return tens; },
     turn(b) { back = b; redraw(); },
     isBack: () => back,
     thread(d) { drag = d; kick(); },

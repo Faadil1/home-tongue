@@ -392,10 +392,12 @@ def agent_brief(s):
         'preview_question':preview_q,
         'last_receipt':last_rec,
         'cron_runs':runs('cron_exec'),
-        'manual_runs':runs('manual_ui'),
+        'manual_runs':runs('manual_ui')+runs('manual_cli'),
         'safety':{'unapproved_active':int(not r.get('approved') or rule_digest(r)!=r['hash']),'guesses_made':0},
         'persona':who
     }
+
+def keepsake(s):return not s['revoked'] and bool(s['versions']) and profile(s)['title']==domain.RICE['title'] and s['versions'][0]['source']['kind']=='fictional fixture'
 
 def public(s,viewer='learner'):
     out=copy.deepcopy(s);out.pop('requests',None);out.pop('seen_n',None)
@@ -403,5 +405,7 @@ def public(s,viewer='learner'):
     out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
-    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.setdefault('disputed',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s);return out
+    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.setdefault('disputed',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s)
+    if keepsake(s):out['keepsake']=domain.KEEPSAKE
+    return out
 

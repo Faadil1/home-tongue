@@ -1,3 +1,4 @@
+import contextlib
 import io,json,os,tempfile,unittest,wave,sqlite3,threading,urllib.request,urllib.error, http.cookiejar
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -264,26 +265,79 @@ class HTTPTests(unittest.TestCase):
    r=urllib.request.Request(self.url+'/api/narration',data=body or json.dumps({'which':which}).encode(),headers={'Content-Type':'application/json','X-HT-CSRF':csrf or self.csrf,'X-HT-Narration':'demo-only'});return self.client.open(r).read()
   with patch.object(server,'synthesize_demo',return_value=wav) as mock:
    self.assertEqual(self.status(req,body=b'{"text":"untrusted"}'),400);self.assertEqual(self.status(req,'who'),400);self.assertEqual(self.status(req,'v1','bad'),403)
-   self.assertEqual(req('v1'),wav);self.assertEqual(req('v1'),wav);self.assertEqual(mock.call_count,1);self.assertEqual(mock.call_args.args[0],domain.RICE_TEXT)
-   self.assertEqual(req('note'),wav);self.assertEqual(mock.call_count,2);self.assertEqual(mock.call_args.args[0],domain.RICE['exception']['note'])
+   self.assertEqual(req('v1'),wav);self.assertEqual(req('v1'),wav);self.assertEqual(mock.call_count,1);self.assertIn(mock.call_args.args[0],domain.RICE_TEXT);self.assertNotIn('fictional recipe',mock.call_args.args[0])
+   self.assertEqual(req('note'),wav);self.assertEqual(mock.call_count,2);self.assertTrue(mock.call_args.args[0].endswith(domain.RICE['exception']['note']));self.assertEqual(mock.call_args.args[1],server.VOICE)
+   for w in ('hello','close','hello'):self.assertEqual(req(w),wav)
+   self.assertEqual(mock.call_count,4)
    self.approve();self.assertEqual(self.status(req,'v1'),400)
   with patch.object(server,'synthesize_demo',side_effect=RuntimeError('down')):
    fresh=self.newclient();x=json.load(fresh.open(self.url+'/api/state'));
    r=urllib.request.Request(self.url+'/api/narration',data=b'{"which":"v1"}',headers={'Content-Type':'application/json','X-HT-CSRF':x['csrf'],'X-HT-Narration':'demo-only'})
    # cached for the identical fixed text: still served, no provider call
    self.assertEqual(fresh.open(r).read(),wav)
+ def test_worker_log_says_how_each_run_started_and_repeats_are_harmless(self):
+  def log():
+   b=io.StringIO()
+   with contextlib.redirect_stdout(b):server.receipts()
+   return json.loads(b.getvalue())
+  def run(src):
+   b=io.StringIO()
+   with contextlib.redirect_stdout(b):server.scheduled(src)
+   return json.loads(b.getvalue())
+  a=run('cron_exec');b=run('cron_exec');c=run('manual_cli');self.assertEqual(len({a['run'],b['run'],c['run']}),3);self.assertEqual(b['questions'],0);self.assertEqual(b['squares'],0)
+  x=log();self.assertEqual(x['cloths_with_duplicate_work'],0);self.assertEqual(sorted(r['source'] for r in x['runs'][:3]),['cron_exec','cron_exec','manual_cli']);self.assertTrue(all(r['finished'] for r in x['runs'][:3]))
+  self.assertNotIn('Nana',json.dumps(x));self.assertTrue(self.get()['state']['agent']['last_wake'])
+ def test_manual_runs_alone_never_look_scheduled(self):
+  with server.db() as c:c.execute('DELETE FROM runs')
+  with contextlib.redirect_stdout(io.StringIO()):server.scheduled('manual_cli')
+  g=self.get()['state']['agent'];self.assertIsNone(g['last_wake']);self.assertEqual(g['cron_runs'],0)
+ def test_one_cloth_never_wakes_another(self):
+  other=self.newclient();json.load(other.open(self.url+'/api/state'));self.post('manual_tick',desk=None)
+  self.assertEqual(json.load(other.open(self.url+'/api/state'))['state']['receipts'],[])
+ def test_full_house_makes_room_from_the_longest_idle_only(self):
+  with server.db() as c:
+   keep=c.execute('SELECT count(*) FROM sessions').fetchone()[0]
+   with patch.object(server,'MAX_SESSIONS',keep):
+    with self.assertRaises(ValueError):server.room(c)   # everybody is active: nobody is thrown out
+    self.assertEqual(c.execute('SELECT count(*) FROM sessions').fetchone()[0],keep)
+    old=c.execute('SELECT id FROM sessions LIMIT 1').fetchone()[0];c.execute('UPDATE sessions SET touched=? WHERE id=?',(core.now()-7200,old));server.room(c)
+    self.assertIsNone(c.execute('SELECT id FROM sessions WHERE id=?',(old,)).fetchone());self.assertEqual(c.execute('SELECT count(*) FROM sessions').fetchone()[0],keep-1)
+ def test_keepsake_is_demo_fiction_and_never_part_of_a_rule(self):
+  s=self.get()['state'];self.assertIn('keepsake',s);self.assertNotIn('three Sundays',json.dumps(s['versions']));self.assertIsNone(domain.spoken('anything else'))
+  self.post('revoke',confirmed=True);self.assertNotIn('keepsake',self.get()['state'])
+ def test_spoken_answer_is_transcribed_and_not_kept(self):
+  b=io.BytesIO()
+  with wave.open(b,'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(b'\0\0'*16000)
+  def send(**h):
+   r=urllib.request.Request(self.url+'/api/audio',data=b.getvalue(),headers={'Content-Type':'audio/wav','X-HT-CSRF':self.csrf,'X-HT-Consent':'fixture-only',**h});return json.load(self.client.open(r))
+  with patch.object(server,'transcribe',return_value={'transcript':'right up to the knuckle','confidence':.9,'request_id':'r'}):
+   with server.db() as c:n=c.execute('SELECT count(*) FROM clips').fetchone()[0]
+   x=send(**{'X-HT-Purpose':'answer'});self.assertIsNone(x['id']);self.assertEqual(x['kept'],False)
+   with server.db() as c:self.assertEqual(c.execute('SELECT count(*) FROM clips').fetchone()[0],n)
+   self.assertTrue(send()['id'])
+ def test_verifier_accepts_only_a_run_fly_says_was_due(self):
+  import importlib.util,pathlib
+  sp=importlib.util.spec_from_file_location('vw',pathlib.Path(__file__).parents[1]/'scripts'/'verify_worker.py');m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m)
+  base=m.t('2027-01-01T20:00:00Z');fly={'automation':{'last_scheduled_at':'2027-01-01T20:00:00Z','last_triggered_at':'2027-01-01T20:00:03Z','last_finished_at':'2027-01-01T20:00:09Z','last_exit_code':0,'last_error':None}}
+  run={'id':'a'*32,'started':int(base)+5,'finished':int(base)+6,'source':'cron_exec','revision':'r1','cloths':1,'questions':1,'squares':0};app={'cloths_with_duplicate_work':0,'runs':[run]}
+  good=lambda f,a,**k:all(ok for ok,_ in m.verdict(f,a,'r1')[0]);A=fly['automation']
+  self.assertTrue(good(fly,app))
+  self.assertFalse(good({'automation':{**A,'last_scheduled_at':None}},app))                              # only ever run by hand
+  self.assertFalse(good({'automation':{**A,'last_triggered_at':'2027-01-01T20:31:00Z','last_finished_at':'2027-01-01T20:31:09Z'}},{**app,'runs':[{**run,'started':int(base)+1862,'finished':int(base)+1863}]})) # pressed later
+  self.assertFalse(good(fly,{**app,'runs':[]}));self.assertFalse(good(fly,{**app,'runs':[{**run,'source':'manual_cli'}]}));self.assertFalse(good(fly,{**app,'runs':[{**run,'revision':'old'}]}))
+  self.assertFalse(good({'automation':{**A,'last_exit_code':1}},app));self.assertFalse(good(fly,{**app,'cloths_with_duplicate_work':1}))
  def test_static_assets_and_r10_fallback(self):
   def get(p):
    r=self.client.open(self.url+p);return r.read(),r.headers
   html,h=get('/');html=html.decode();js=(get('/app.js')[0]+get('/cloth.js')[0]).decode();css=get('/style.css')[0].decode()
-  for x in ('/app.js?r12','/cloth.js?r12','/style.css?r12','class="skip"','aria-live="polite"','b-diamond'):self.assertIn(x,html)
+  for x in ('/app.js?r13','/cloth.js?r13','/style.css?r13','class="skip"','aria-live="polite"','b-diamond'):self.assertIn(x,html)
   for x in ('cloth-key','agent-note','drawFringe','drawFoldedStack','dyeBath'):self.assertIn(x,js)
   for x in ('.cloth-key','.agent-note','body[data-scene=square] #turner'):self.assertIn(x,css)
   for bad in (' style=','onclick=','http://','https://'):
    self.assertNotIn(bad,html.replace("xmlns='http://www.w3.org/2000/svg'",''));self.assertNotIn(bad,js)
   self.assertIn("default-src 'self'",h['Content-Security-Policy']);self.assertNotIn('unsafe',h['Content-Security-Policy'])
   self.assertIn('prefers-reduced-motion',css)
-  for f in ('/caprasimo.woff2','/sofia.woff2'):
+  for f in ('/caprasimo.woff2','/sofia.woff2','/hand.woff2'):
    d,h=get(f);self.assertEqual(d[:4],b'wOF2');self.assertEqual(h['Content-Type'],'font/woff2')
   old=get('/classic')[0].decode();self.assertIn('/classic/app.js',old);self.assertIn('Nana’s desk',old)
   self.assertIn('ripple-grid',get('/classic/style.css')[0].decode());self.assertTrue(get('/classic/app.js')[0])

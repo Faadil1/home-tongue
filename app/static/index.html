@@ -2,36 +2,34 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f0e4">
-  <title>Home Tongue — Living Family Knowledge</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='20' fill='%23bf3f28'/%3E%3Cpath d='M11 20h18v6a5 5 0 0 1-5 5h-8a5 5 0 0 1-5-5z' fill='%23fffaf1'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?r10">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efb673">
+  <title>Home Tongue</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%23141d40'/%3E%3Cpath d='M9 9l22 22M31 9L9 31' stroke='%23ff5a43' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preload" href="/caprasimo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css?r11">
 </head>
 <body>
-  <a class="skip" href="#main">Skip to content</a>
-  <header class="top">
-    <a class="brand" href="#cook" data-go="cook" aria-label="Home Tongue">
-      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
-        <circle cx="20" cy="20" r="20" fill="#bf3f28"/>
-        <path d="M11 20h18v6a5 5 0 0 1-5 5h-8a5 5 0 0 1-5-5z" fill="#fffaf1"/>
-        <path d="M15 16c-2-2 2-3 0-5M21 16c-2-2 2-3 0-5M27 16c-2-2 2-3 0-5" fill="none" stroke="#fffaf1" stroke-width="1.8" stroke-linecap="round"/>
-      </svg>
-      <span class="brand-word">Home <em>Tongue</em></span>
-    </a>
-    <nav class="tabs" aria-label="Sections" id="tabs">
-      <button type="button" data-go="cook" class="tab">Practice</button>
-      <button type="button" data-go="book" class="tab">Notebook</button>
+  <a class="skip" href="#say">Skip to the words</a>
+  <canvas id="plaster" aria-hidden="true"></canvas>
+  <div id="turner"><canvas id="cloth" aria-hidden="true"></canvas></div>
+  <canvas id="light" aria-hidden="true"></canvas>
+  <div id="hits"></div>
+  <header id="top">
+    <button type="button" class="brand" data-go="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M20 4L4 20"/></svg><span>Home Tongue</span></button>
+    <nav aria-label="Around the cloth">
+      <button type="button" data-go="nana" id="nana-btn"></button>
+      <button type="button" data-go="back" id="back-btn">Turn it over</button>
+      <button type="button" data-go="chest" id="chest-btn">Chest</button>
+      <button type="button" id="snd" aria-pressed="true" aria-label="Sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16.5 8.5q3 3.500 0 7M19 6q5 6 0 12"/></svg></button>
     </nav>
-    <div class="top-right">
-      <button type="button" id="desk-btn" class="desk-btn" aria-haspopup="dialog"><span id="desk-label">Nana’s desk</span> <span id="desk-count" class="count" hidden></span></button>
-      <button type="button" id="more-btn" class="more-btn" aria-label="More options" aria-haspopup="dialog">⋯</button>
-    </div>
   </header>
-  <main id="main" tabindex="-1" aria-live="polite"><p class="loading">Opening the notebook…</p></main>
-  <div id="sheet-back" class="sheet-back" hidden></div>
-  <aside id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></aside>
-  <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/app.js?r10" defer></script>
+  <div id="stage" aria-hidden="true"></div>
+  <main id="say" tabindex="-1"><p class="loading">Unfolding the cloth…</p></main>
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <div id="toast" role="status"></div>
+  <div id="live" class="sr" aria-live="polite"></div>
+  <script src="/cloth.js?r11" defer></script>
+  <script src="/app.js?r11" defer></script>
 </body>
 </html>

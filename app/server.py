@@ -15,9 +15,14 @@ MAX_DAILY_AUDIO=50
 MAX_SESSIONS=200
 SCHEMA=5
 AWAY_GAP=600
-CONTRIB={'correct','answer_question','review'}
+CONTRIB={'correct','answer_question','review','answer_gap','ask_me'}
 DESK_ALLOWED=CONTRIB|{'boundary','revoke'}
 MAX_DESKS=3
+CHEST=6
+ASSETS={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/cloth.js':('cloth.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8'),
+  '/caprasimo.woff2':('fonts/caprasimo.woff2','font/woff2'),'/sofia.woff2':('fonts/sofia.woff2','font/woff2'),
+  # HT-R10 interface, kept as a working fallback on the same data.
+  '/classic':('classic/index.html','text/html; charset=utf-8'),'/classic/app.js':('classic/app.js','text/javascript; charset=utf-8'),'/classic/style.css':('classic/style.css','text/css; charset=utf-8')}
 
 def db():
     DB.parent.mkdir(parents=True,exist_ok=True)
@@ -61,7 +66,11 @@ def apply(s,action,p,c,sid,who='learner'):
         if s['revoked']:raise ValueError('Source withdrawn')
         if c.execute('SELECT count(*) FROM desks WHERE session=?',(sid,)).fetchone()[0]>=MAX_DESKS:raise ValueError('Three desk links are already open')
         tok=secrets.token_urlsafe(24);c.execute('INSERT INTO desks VALUES(?,?,?)',(desk_hash(tok),sid,core.now()));core.event(s,'desk_link_created');return {'token':tok}
-    if action=='flag_gap':return core.flag_gap(s,p.get('context',{}))
+    if action=='flag_gap':return core.flag_gap(s,p.get('context',{}),p.get('label',''))
+    if action=='answer_gap':return core.answer_gap(s,p.get('gap'),p.get('note'),p.get('approved'),via)
+    if action=='ask_me':
+        # The contributor volunteers for one more question now, instead of waiting for the daily pace.
+        core.request_question(s);return {'queued':core.tick(s,'manual_ui')}
     if action=='attempt':
         clip=p.get('clip')
         if clip and not c.execute('SELECT 1 FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone():raise ValueError('Invalid recording')
@@ -160,22 +169,30 @@ def narration_key(text):return hashlib.sha256(text.encode()).hexdigest()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
-    def send(self,data,status=200,typ='application/json',cookie=None):
+    def send(self,data,status=200,typ='application/json',cookie=None,chest=None):
         if not isinstance(data,bytes):data=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(status);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
-        if cookie:self.send_header('Set-Cookie',f'ht={cookie}; Path=/; HttpOnly; SameSite=Strict'+('; Secure' if os.environ.get('HT_SECURE_COOKIE')=='1' else ''))
+        tail='; Path=/; HttpOnly; SameSite=Strict'+('; Secure' if os.environ.get('HT_SECURE_COOKIE')=='1' else '')
+        if cookie:self.send_header('Set-Cookie',f'ht={cookie}'+tail)
+        if chest is not None:self.send_header('Set-Cookie','ht_chest='+'.'.join(chest)+f'; Max-Age={86400*7}'+tail)
         self.end_headers();self.wfile.write(data)
     def sid(self):
         cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''));v=cookie.get('ht');return v.value if v and re.fullmatch('[a-f0-9]{64}',v.value) else None
+    def chest(self,*extra):
+        """Other cloths this browser has started. Session ids stay in an HttpOnly cookie; the page only sees positions."""
+        cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''));v=cookie.get('ht_chest')
+        ids=[x for x in (v.value.split('.') if v else []) if re.fullmatch('[a-f0-9]{64}',x)]
+        for x in extra:
+            if x and x not in ids:ids.append(x)
+        return ids[-CHEST:]
     def handle_error(self,e):
         self.send({'error':str(e) if isinstance(e,(ValueError,PermissionError)) else 'Request failed. No change was applied.'},403 if isinstance(e,PermissionError) else 400 if isinstance(e,(ValueError,KeyError,TypeError)) else 503)
     def do_GET(self):
         try:
             path=urllib.parse.urlsplit(self.path).path
             if re.fullmatch(r'/nana/[A-Za-z0-9_-]{20,64}',path):return self.send((ROOT/'index.html').read_bytes(),typ='text/html; charset=utf-8')
-            assets={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
-            if path in assets:
-                name,kind=assets[path];return self.send((ROOT/name).read_bytes(),typ=kind)
+            if path in ASSETS:
+                name,kind=ASSETS[path];return self.send((ROOT/name).read_bytes(),typ=kind)
             if path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':SCHEMA,'revision':os.environ.get('HT_REVISION','local')})
             with db() as c:
                 if path=='/api/state':
@@ -187,6 +204,13 @@ class Handler(BaseHTTPRequestHandler):
                     if now-since>=30:
                         c.execute('BEGIN IMMEDIATE');s['seen']=now;save(c,sid,s);c.commit()
                     return self.send({'state':core.public(s),'csrf':csrf,'away':{'since':since,'items':away} if away else None},cookie=sid if fresh else None)
+                if path=='/api/chest':
+                    me=self.sid();out=[]
+                    for i,x in enumerate(self.chest(me)):
+                        r=c.execute('SELECT state FROM sessions WHERE id=?',(x,)).fetchone()
+                        if r:
+                            s=json.loads(r['state']);l=core.learning(s);out.append({'index':i,'current':x==me,'title':'Withdrawn' if s['revoked'] else core.profile(s)['title'],'page':len(s['versions']),'sewn':l['supported'],'total':l['total'],'withdrawn':s['revoked']})
+                    return self.send({'cloths':out})
                 if self.path.startswith('/api/clip/'):
                     desk=self.headers.get('X-HT-Desk');owner=desk_session(c,desk) if desk else self.sid()
                     clip=self.path.rsplit('/',1)[-1];r=c.execute('SELECT data FROM clips WHERE id=? AND session=?',(clip,owner)).fetchone();return self.send(bytes(r[0]),typ='audio/wav') if r else self.send({'error':'Not found'},404)
@@ -252,8 +276,12 @@ class Handler(BaseHTTPRequestHandler):
                     if prior and prior['hash']!=sig:raise ValueError('Request ID reused with different input')
                     if prior:return self.send({'state':core.public(s),'result':prior['result']})
                     if len(s['requests'])>=120 and action!='revoke':raise ValueError('Demo action quota reached')
-                    if s['revoked'] and action!='boundary':raise ValueError('This source is withdrawn; start a fresh session in another private window')
+                    if s['revoked'] and action not in ('boundary','create_skill','open_cloth'):raise ValueError('This source is withdrawn; start a fresh session in another private window')
                     if who=='desk' and action not in DESK_ALLOWED:raise PermissionError('Not available from a desk link')
+                    if action=='open_cloth':
+                        ids=self.chest(sid);i=p.get('index')
+                        if who!='learner' or type(i) is not int or not 0<=i<len(ids):raise ValueError('That cloth is not in this chest')
+                        other,other_csrf=load(c,ids[i]);c.commit();return self.send({'state':core.public(other),'csrf':other_csrf,'result':{'opened':True}},cookie=ids[i],chest=ids)
                     if action=='create_skill':
                         if p.get('approved') is not True:raise ValueError('Explicit contributor approval required')
                         if p.get('template')=='welcome':new=core.initial(domain.WELCOME)
@@ -273,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
                             if p['clip'] in core.canonical(s):raise ValueError('Record a new source for this practice')
                             c.execute('INSERT INTO clips VALUES(?,?,?,?)',(clip_id,new_sid,recording['data'],recording['transcript']))
                             c.execute('DELETE FROM clips WHERE id=? AND session=?',(p['clip'],sid))
-                        c.commit();return self.send({'state':core.public(new),'csrf':new_csrf,'result':{'created':True}},cookie=new_sid)
+                        c.commit();return self.send({'state':core.public(new),'csrf':new_csrf,'result':{'created':True}},cookie=new_sid,chest=self.chest(sid,new_sid))
                     result=apply(s,action,p,c,sid,who)
                     if action!='revoke':s['requests'][rid]={'hash':sig,'result':{'created':True} if action=='desk_link' else result}
                     if who!='desk':s['seen']=core.now()

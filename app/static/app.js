@@ -1,673 +1,281 @@
 'use strict';
-/* Home Tongue — Living family knowledge with real human approval and visible agent autonomy. */
-
+/* Home Tongue, HT-R11. Scenes around one cloth. Every mark drawn comes from /api/state:
+   thread = approved by a person, pale stitch = the learner's own evidence, chalk = the agent's preparation. */
 const TOKEN = (location.pathname.match(/^\/nana\/([A-Za-z0-9_-]{20,64})$/) || [])[1] || null;
-const CONTRIB = new Set(['correct', 'answer_question', 'review']);
-let state, csrf, away = null, tab = 'cook', sheet = null, busy = false, last = null;
-let mapSel = null, probe = {}, probeOut = null, audioId = null, recorder = null, recTimer = null;
-let sheetOpener = null, player = null, playerURL = null, aiBlocked = {}, rippleFlash = false;
-
-const $ = s => document.querySelector(s);
+const CONTRIB = new Set(['correct', 'answer_question', 'review', 'answer_gap', 'ask_me']);
+let state, csrf, away = null, busy = false, scene = { n: 'home' }, last = null, audioId = null, recorder = null, recTimer = 0, player = null, playerURL = null, aiBlocked = {}, intro = true, focusSq = 0;
+const $ = s => document.querySelector(s), say = $('#say'), hits = $('#hits');
 const E = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = t => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const active = () => state.versions[state.versions.length - 1];
-const prev = () => state.versions.length > 1 ? state.versions[state.versions.length - 2] : null;
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const num = n => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'][n] ?? n;
+const pl = (n, s, p = s + 's') => `${num(n)} ${n === 1 ? s : p}`;
+const when = t => { const d = new Date(t * 1000), same = d.toDateString() === new Date().toDateString(); return d.toLocaleString(undefined, same ? { timeStyle: 'short' } : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+const active = () => state.versions[state.versions.length - 1], prevV = () => state.versions[state.versions.length - 2] || null;
 const pending = () => state.missions.find(m => m.status === 'PENDING');
-const key = c => Object.keys(state.axes).map(k => c[k]).join('|');
 const isRice = () => state.domain.title === "Nana Rose's Sunday rice";
-const persona = () => state.domain.persona || 'the owner';
-const personaTitle = () => { const p = persona(); return p.charAt(0).toUpperCase() + p.slice(1); };
-const deskTitle = () => isRice() ? 'Nana’s desk' : `${personaTitle()}’s desk`;
-const nounPlural = () => isRice() ? 'kitchens' : 'situations';
-const nounSingle = () => isRice() ? 'pot' : 'case';
-const label = a => state.actions[a] || 'Withdrawn';
-const VIA = { demo: 'you, playing the owner (demo)', linked_desk: 'the owner, via private link' };
-const SRC = { cron_exec: 'scheduled Sprite worker', manual_ui: 'manual run' };
-
-function evalRule(r, c) {
-  if (!r || r.revoked) return 'ASK';
-  const a = [...new Set(r.body.filter(x => Object.entries(x.when).every(([k, v]) => c[k] === v)).map(x => x.answer))];
-  return a.length === 1 ? a[0] : 'ASK';
-}
-function cells() {
-  let cs = [{}];
-  for (const [k, vs] of Object.entries(state.axes)) cs = cs.flatMap(c => vs.map(v => ({ ...c, [k]: v })));
-  return cs;
-}
-const changed = c => prev() && evalRule(prev(), c) !== evalRule(active(), c);
-const phrase = (k, v) => state.domain.phrases?.[k]?.[v] || `${k}: ${v}`;
-const facts = c => Object.keys(state.axes).map(k => phrase(k, c[k]));
-const short = c => Object.keys(state.axes).map(k => c[k]).join(' · ');
-
-function toast(t) {
-  const b = $('#toast'); b.textContent = t; b.classList.add('show');
-  clearTimeout(toast._t); toast._t = setTimeout(() => b.classList.remove('show'), 4200);
-}
+const who = () => { const n = state.domain.persona || 'The person who taught you', she = /^(nana|auntie|aunt|grandma|mum|mom)\b/i.test(n); return { n, N: cap(n), s: she ? 'she' : 'they', o: she ? 'her' : 'them', p: she ? 'her' : 'their', v: (a, b) => she ? a : b, d: she ? '’d' : '’d' }; };
+const label = a => state.actions[a], lc = s => s.charAt(0).toLowerCase() + s.slice(1);
+const AX = () => Object.entries(state.axes).map(([k, v]) => ({ k, v }));
+const contexts = () => { let cs = [{}]; for (const { k, v } of AX()) cs = cs.flatMap(c => v.map(x => ({ ...c, [k]: x }))); return cs; };
+const same = (a, b) => Object.keys(state.axes).every(k => a[k] === b[k]), idx = c => contexts().findIndex(x => same(x, c));
+const matches = (w, c) => Object.entries(w).every(([k, v]) => c[k] === v);
+const phrase = (k, v) => state.domain.phrases?.[k]?.[v] || `${cap(k)}: ${v}`;
+const facts = c => AX().filter(a => c[a.k] !== undefined && c[a.k] !== 'other').map(a => phrase(a.k, c[a.k]));
+const evalRule = (r, c) => { if (!r || r.revoked) return 'ASK'; const a = [...new Set(r.body.filter(x => matches(x.when, c)).map(x => x.answer))]; return a.length === 1 ? a[0] : 'ASK'; };
+const lastTry = c => [...state.attempts].reverse().find(a => !a.seed && same(a.context, c)) || [...state.attempts].reverse().find(a => a.seed && same(a.context, c));
+const holds = (a, c) => a && a.status === 'SUPPORTED' && a.response === evalRule(active(), c);
+const openGaps = () => state.gaps.filter(g => !g.answer), queuedQ = () => state.questions.find(q => q.status === 'PENDING'), toReview = () => state.teachbacks.filter(t => t.status === 'AWAITING_CONTRIBUTOR');
+const storyReady = () => !TOKEN && state.domain.exception && state.versions.length === 1 && state.attempts.some(a => !a.seed);
+const inbox = () => [...(storyReady() ? [{ t: 'story' }] : []), ...(queuedQ() ? [{ t: 'question', q: queuedQ() }] : []), ...openGaps().map(g => ({ t: 'gap', g })), ...toReview().map(x => ({ t: 'words', x }))];
+const hand = v => ({ demo: 'you, sitting in for ' + who().n + ' in this demo', linked_desk: who().n + ', from the private link' }[v] || v);
+function toast(t) { const b = $('#toast'); b.textContent = t; toast.at = performance.now(); b.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => b.classList.remove('show'), 4200); }
+const wait = ms => new Promise(r => setTimeout(r, Cloth.reduce.matches ? 0 : ms));
 
 /* ---------- network ---------- */
-function headers(action) {
-  const h = { 'Content-Type': 'application/json' };
-  if (TOKEN) h['X-HT-Desk'] = TOKEN;
-  else { h['X-HT-CSRF'] = csrf; if (CONTRIB.has(action)) h['X-HT-Desk'] = 'demo'; }
-  return h;
-}
-function accept(x) {
-  if (!x.state?.domain || !('transfer' in x.state)) throw Error('Reload: the page is older than the server.');
-  state = x.state; if (x.csrf) csrf = x.csrf;
-}
-async function load() {
-  const r = await fetch('/api/state?schema=5', { cache: 'no-store', headers: TOKEN ? { 'X-HT-Desk': TOKEN } : {} });
-  const x = await r.json(); if (!r.ok) throw Error(x.error || 'Could not open the notebook');
-  accept(x); if (x.away) away = x.away;
-  if (!last && !pending()) {
-    const a = [...state.attempts].reverse().find(y => !y.seed);
-    if (a && a.version === active().version) last = { attempt: a };
-  }
-  render();
-}
+function accept(x) { if (!x.state?.domain || !x.state.agent?.hypotheses) throw Error('Reload: this page is newer than the server.'); state = x.state; if (x.csrf) csrf = x.csrf; }
+async function load() { const r = await fetch('/api/state', { cache: 'no-store', headers: TOKEN ? { 'X-HT-Desk': TOKEN } : {} }), x = await r.json(); if (!r.ok) throw Error(x.error || 'Could not open the cloth'); accept(x); away = x.away; }
 async function post(action, p = {}) {
-  if (busy) return undefined;
-  busy = true; document.body.classList.add('busy');
-  try {
-    const r = await fetch('/api/action', { method: 'POST', headers: headers(action), body: JSON.stringify({ action, request_id: crypto.randomUUID(), ...p }) });
-    const x = await r.json(); if (!r.ok) throw Error(x.error || 'That did not work');
-    accept(x); return x.result === undefined ? null : x.result;
-  } catch (e) { toast(e.message); return undefined; }
-  finally { busy = false; document.body.classList.remove('busy'); }
+  if (busy) return; busy = true; document.body.classList.add('busy');
+  try { const h = { 'Content-Type': 'application/json' }; if (TOKEN) h['X-HT-Desk'] = TOKEN; else { h['X-HT-CSRF'] = csrf; if (CONTRIB.has(action)) h['X-HT-Desk'] = 'demo'; }
+    const r = await fetch('/api/action', { method: 'POST', headers: h, body: JSON.stringify({ action, request_id: crypto.randomUUID(), ...p }) }), x = await r.json(); if (!r.ok) throw Error(x.error || 'That did not work. Nothing was changed.'); accept(x); return x.result ?? true;
+  } catch (e) { toast(e.message); } finally { busy = false; document.body.classList.remove('busy'); }
 }
 
-/* ---------- voice (natural Deepgram Aura-2 if live, device voice fallback) ---------- */
-function stopAudio() {
-  if (player) { player.pause(); player = null; }
-  if (playerURL) { URL.revokeObjectURL(playerURL); playerURL = null; }
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-}
-function deviceSpeak(text) {
-  if (!('speechSynthesis' in window)) { toast('No voice available on this device — read the note instead.'); return; }
-  const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = 0.94;
-  const vs = speechSynthesis.getVoices().filter(v => v.lang?.toLowerCase().startsWith('en'));
-  u.voice = vs.find(v => /premium|enhanced|natural|neural/i.test(v.name) && v.localService) || vs.find(v => /samantha|ava|allison|serena/i.test(v.name)) || vs.find(v => v.lang === 'en-US') || null;
-  speechSynthesis.cancel(); speechSynthesis.speak(u);
-}
+/* ---------- small sounds, made here: plucked thread and a wooden knock ---------- */
+const Snd = { on: localStorage.getItem('ht-sound') !== 'off', ctx: null, get() { if (!this.on) return null; try { this.ctx ||= new AudioContext(); if (this.ctx.state === 'suspended') this.ctx.resume(); } catch { return null; } return this.ctx; },
+  pluck(f = 220, v = .16, d = 0) { const c = this.get(); if (!c) return; const n = Math.round(c.sampleRate / f), L = c.sampleRate * 1.3 | 0, b = c.createBuffer(1, L, c.sampleRate), y = b.getChannelData(0); for (let i = 0; i < L; i++) y[i] = i < n ? Math.random() * 2 - 1 : (y[i - n] + y[i - n + 1 < i ? i - n + 1 : i - n]) * .4965; const s = c.createBufferSource(), g = c.createGain(), l = c.createBiquadFilter(); l.frequency.value = 2400; g.gain.value = v; s.buffer = b; s.connect(l).connect(g).connect(c.destination); s.start(c.currentTime + d); },
+  knock(v = .2, d = 0) { const c = this.get(); if (!c) return; const t = c.currentTime + d, o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(70, t + .09); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + .13); o.connect(g).connect(c.destination); o.start(t); o.stop(t + .15); } };
+const NOTE = { FOLD: 196, SCORE: 246.9, REVERSE: 329.6, ASK: 146.8 };
+
+/* ---------- voice: Deepgram through the Sprite gateway when it is there, the device voice otherwise ---------- */
+let amp = 0, analyser = null, vTimer = 0;
+function stopVoice() { player?.pause(); player = null; if (playerURL) URL.revokeObjectURL(playerURL); playerURL = null; window.speechSynthesis?.cancel(); amp = 0; analyser = null; }
 async function hear(which, text, btn) {
-  stopAudio();
-  const canAI = !TOKEN && isRice() && !aiBlocked[which];
-  const st = btn?.parentElement?.querySelector('.voice-status');
-  if (btn) btn.disabled = true;
+  stopVoice(); const st = $('#voice-st'), note = t => { if (st) st.textContent = t; }; btn.disabled = true;
   try {
-    if (!canAI) throw Error('device');
-    if (st) st.textContent = 'Preparing natural AI voice…';
-    const r = await fetch('/api/narration', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-HT-CSRF': csrf, 'X-HT-Narration': 'demo-only' }, body: JSON.stringify({ which }) });
-    if (!r.ok) throw Error('ai');
-    playerURL = URL.createObjectURL(await r.blob()); player = new Audio(playerURL);
-    if (st) st.textContent = 'Synthetic AI voice (Deepgram Aura-2) reading a fictional note — not a real recording.';
-    await player.play();
-  } catch (e) {
-    if (e.message === 'ai') aiBlocked[which] = true;
-    if (st) st.textContent = 'Using device voice here (natural AI voice runs via Deepgram when connected).';
-    deviceSpeak(text);
-  } finally { if (btn) btn.disabled = false; }
+    if (TOKEN || !isRice() || !which || aiBlocked[which]) throw 0; note('Finding the voice…');
+    const r = await fetch('/api/narration', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-HT-CSRF': csrf, 'X-HT-Narration': 'demo-only' }, body: JSON.stringify({ which }) }); if (!r.ok) { aiBlocked[which] = 1; throw 0; }
+    playerURL = URL.createObjectURL(await r.blob()); player = new Audio(playerURL); try { const c = Snd.get(); if (c) { const s = c.createMediaElementSource(player); analyser = c.createAnalyser(); analyser.fftSize = 512; s.connect(analyser).connect(c.destination); } } catch { }
+    player.onended = () => { amp = 0; analyser = null; }; note('A synthetic voice (Deepgram) reading a fictional note.'); amp = .5; await player.play();
+  } catch { if (!window.speechSynthesis) { note('No voice on this device. The words are above.'); } else { note('Your device is reading this aloud. The Deepgram voice needs the Sprite.'); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = .92; u.onboundary = () => amp = 1; u.onend = u.onerror = () => amp = 0; amp = .6; speechSynthesis.speak(u); } }
+  finally { btn.disabled = false; }
 }
+function voiceLine() { // her thread: still when she is silent, trembling when she speaks
+  const c = $('#vline'); cancelAnimationFrame(vTimer); if (!c) return; const w = c.width = c.clientWidth * 2, h = c.height = 116, g = c.getContext('2d'), buf = new Uint8Array(256); let a = 0;
+  const f = t => { if (!c.isConnected) return; if (analyser) { analyser.getByteTimeDomainData(buf); amp = Math.min(1, buf.reduce((m, x) => Math.max(m, Math.abs(x - 128)), 0) / 60); } a += ((amp || .035) - a) * .14; if (!analyser && amp > .35) amp *= .985; g.clearRect(0, 0, w, h); g.lineCap = 'round'; for (const [o, col, l] of [[5, 'rgba(70,20,5,.28)', 8], [0, '#c62d1f', 7], [-1.5, '#ff8a70', 2]]) { g.beginPath(); for (let x = 0; x <= w; x += 4) { const e = Math.sin(Math.PI * x / w), y = h / 2 + e * (Math.sin(x * .021 + t * .009) * 34 + Math.sin(x * .05 - t * .016) * 18) * a + e * 9 + o; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.strokeStyle = col; g.lineWidth = l; g.stroke(); } if (!Cloth.reduce.matches) vTimer = requestAnimationFrame(f); }; f(0);
+}
+const voiceUI = (which, text, name = `Hear ${who().o}`) => `<canvas id="vline" aria-hidden="true"></canvas><div class="row"><button type="button" class="hear" data-hear="${which || ''}" data-text="${E(text)}">${E(name)}</button><span id="voice-st" class="small" role="status"></span></div>`;
 
-/* ---------- microphone → Deepgram via gateway ---------- */
+/* ---------- microphone to Deepgram, with consent, through the gateway ---------- */
 async function toWav(blob) {
-  const ctx = new AudioContext();
-  try {
-    const data = await ctx.decodeAudioData(await blob.arrayBuffer());
-    if (data.duration > 25 || data.duration < 0.25) throw Error('Use a recording between 0.25 and 25 seconds');
-    const rate = 16000, n = Math.floor(data.duration * rate), out = new ArrayBuffer(44 + 2 * n), d = new DataView(out);
-    const str = (p, s) => [...s].forEach((c, i) => d.setUint8(p + i, c.charCodeAt(0)));
-    str(0, 'RIFF'); d.setUint32(4, 36 + 2 * n, true); str(8, 'WAVE'); str(12, 'fmt ');
-    d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, rate, true);
-    d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); str(36, 'data'); d.setUint32(40, 2 * n, true);
-    const ch = data.getChannelData(0);
-    for (let i = 0; i < n; i++) d.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, ch[Math.min(ch.length - 1, Math.floor(i * data.sampleRate / rate))])) * 32767, true);
-    return out;
+  const ctx = new AudioContext(); try { const data = await ctx.decodeAudioData(await blob.arrayBuffer()); if (data.duration > 25 || data.duration < .25) throw Error('Use a recording between 0.25 and 25 seconds');
+    const rate = 16000, n = Math.floor(data.duration * rate), out = new ArrayBuffer(44 + 2 * n), d = new DataView(out), str = (p, s) => [...s].forEach((c, i) => d.setUint8(p + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); d.setUint32(4, 36 + 2 * n, true); str(8, 'WAVE'); str(12, 'fmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); str(36, 'data'); d.setUint32(40, 2 * n, true);
+    const ch = data.getChannelData(0); for (let i = 0; i < n; i++) d.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, ch[Math.min(ch.length - 1, Math.floor(i * data.sampleRate / rate))])) * 32767, true); return out;
   } finally { await ctx.close(); }
 }
-async function record(targetId, btn) {
-  if (recorder?.state === 'recording') { recorder.stop(); return; }
-  const st = btn.parentElement.querySelector('.mic-status');
-  if (!btn.parentElement.querySelector('.mic-consent').checked) { toast('Tick the consent box first: the clip goes to Deepgram.'); return; }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('No microphone here — type it instead.'); return; }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }), chunks = [];
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = e => chunks.push(e.data);
-    recorder.onstop = async () => {
-      clearTimeout(recTimer); stream.getTracks().forEach(t => t.stop()); btn.textContent = '🎙 Say it'; st.textContent = 'Transcribing…';
-      try {
-        const bytes = await toWav(new Blob(chunks, { type: recorder.mimeType }));
-        const r = await fetch('/api/audio', { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-HT-CSRF': csrf, 'X-HT-Consent': 'fixture-only' }, body: bytes });
-        const x = await r.json(); if (!r.ok) throw Error(x.error || 'Voice failed');
-        audioId = x.id; const t = $('#' + targetId); if (t) { t.value = x.transcript; t.dispatchEvent(new Event('input', { bubbles: true })); }
-        st.textContent = `Deepgram transcript (${Math.round(x.confidence * 100)}% confidence). Check wording before saving.`;
-      } catch (e) { st.textContent = 'Voice unavailable here — please type it.'; toast(e.message); }
-    };
-    recorder.start(); btn.textContent = '■ Stop'; st.textContent = 'Listening… (20 s max)';
-    recTimer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 20000);
-  } catch (_) { toast('Microphone blocked — type it instead.'); }
+async function record(target, btn) {
+  if (recorder?.state === 'recording') return recorder.stop(); const box = btn.closest('.mic'), st = box.querySelector('[role=status]');
+  if (!box.querySelector('input').checked) return toast('Tick the box first: the clip is sent to Deepgram.'); if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('No microphone here. Type it instead.');
+  try { const stream = await navigator.mediaDevices.getUserMedia({ audio: true }), chunks = []; recorder = new MediaRecorder(stream); recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = async () => { clearTimeout(recTimer); stream.getTracks().forEach(t => t.stop()); btn.textContent = 'Say it aloud'; st.textContent = 'Writing it down…';
+      try { const r = await fetch('/api/audio', { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-HT-CSRF': csrf, 'X-HT-Consent': 'fixture-only' }, body: await toWav(new Blob(chunks, { type: recorder.mimeType })) }), x = await r.json(); if (!r.ok) throw Error(x.error); audioId = x.id; $('#' + target).value = x.transcript; st.textContent = 'Written down by Deepgram. Check the words.'; } catch (e) { st.textContent = 'The voice service isn’t reachable here. Type it instead.'; } };
+    recorder.start(); btn.textContent = 'Stop'; st.textContent = 'Listening, 20 seconds at most'; recTimer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 20000);
+  } catch { toast('The microphone is blocked. Type it instead.'); }
 }
-const micUI = target => TOKEN ? '' : `<div class="mic"><button type="button" class="btn small ghost" data-mic="${target}">🎙 Say it</button>
-  <label class="consent"><input type="checkbox" class="mic-consent"> Send clip to Deepgram (fictional only)</label><span class="mic-status" role="status"></span></div>`;
+const mic = t => TOKEN ? '' : `<div class="mic"><button type="button" class="link" data-mic="${t}">Say it aloud</button><label class="consent"><input type="checkbox"> Send the clip to Deepgram. Nothing private, please.</label><span role="status"></span></div>`;
 
-/* ---------- illustrations ---------- */
-function potSVG(c, cls = '') {
-  const thin = c.pot === 'thin', high = c.flame === 'high', large = c.batch === 'large', old = c.rice === 'old';
-  const w = large ? 86 : 60, x = 60 - w / 2, wall = thin ? 2.5 : 8, top = 40, h = 40;
-  const fl = (high ? [-22, 0, 22] : [0]).map(dx => {
-    const cx = 60 + dx, fh = high ? 26 : 11;
-    return `<path d="M${cx - 6} 99 Q${cx - 7} ${99 - fh * .55} ${cx} ${99 - fh} Q${cx + 7} ${99 - fh * .55} ${cx + 6} 99Z" fill="${high ? '#e15a26' : '#e8a33d'}"/>`;
-  }).join('');
-  const rice = old ? '#ecd59a' : '#fffaf0';
-  return `<svg class="pot ${cls}" viewBox="0 0 120 104" role="img" aria-label="${E(facts(c).join('. '))}">
-    ${fl}<rect x="${x}" y="${top}" width="${w}" height="${h}" rx="10" fill="#3a2a20"/>
-    <rect x="${x + wall}" y="${top + wall}" width="${w - 2 * wall}" height="${h - 2 * wall}" rx="${thin ? 8 : 4}" fill="${rice}"/>
-    <rect x="${x - 7}" y="${top + 8}" width="8" height="5" rx="2" fill="#3a2a20"/><rect x="${x + w - 1}" y="${top + 8}" width="8" height="5" rx="2" fill="#3a2a20"/>
-    <path d="M44 30c-3-4 3-6 0-11M60 30c-3-4 3-6 0-11M76 30c-3-4 3-6 0-11" fill="none" stroke="#b9a78c" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+/* ---------- state → cloth ---------- */
+function paint(mode = 'learner', extra = {}) {
+  const r = active(), m = pending(), cs = contexts(), hyp = state.agent.hypotheses, q = queuedQ();
+  const cells = cs.map((ctx, i) => { const a = lastTry(ctx), ans = evalRule(r, ctx), base = { ctx, know: a || mode !== 'learner' ? ans : null };
+    if (state.revoked || ans === 'ASK') return { ctx, layer: 'plain' };
+    if (mode === 'nana') return { ...base, layer: 'color', ans };
+    if (m && same(m.context, ctx)) return { ...base, layer: 'chalk', know: null };
+    return { ...base, layer: a ? 'color' : 'plain', ans: a ? ans : undefined, sash: a ? (holds(a, ctx) ? 'ok' : 'loose') : null }; });
+  if (extra.ticks) cells.forEach(c => c.ticks = hyp.filter(h => matches(h, c.ctx)).length);
+  if (q && !extra.noask) { const c = cells[idx(q.context)]; if (c) c.ask = true; }
+  if (extra.plan) state.agent.upcoming.forEach(u => { const c = cells[idx(u.context)]; if (c) c.plan = true; });
+  if (extra.only) cells.forEach((c, i) => { if (!extra.only.includes(i)) c.dim = true; });
+  Cloth.model({ axes: AX(), motif: isRice() ? 'rice' : 'plain', cells, patches: state.gaps });
 }
-const genericIcon = cls => `<svg class="pot ${cls || ''}" viewBox="0 0 120 104" aria-hidden="true">
-  <rect x="24" y="24" width="72" height="58" rx="10" fill="#3a2a20"/>
-  <rect x="30" y="30" width="60" height="46" rx="6" fill="#fffaf0"/>
-  <path d="M40 46h40M40 56h32M40 66h24" stroke="#bf3f28" stroke-width="3.5" stroke-linecap="round"/></svg>`;
-const picture = (c, cls) => isRice() ? potSVG(c, cls) : genericIcon(cls);
+const mobile = () => innerWidth <= 760 || innerWidth <= innerHeight;
+function layout() { const r = $('#stage').getBoundingClientRect(); Cloth.layout({ x: r.x, y: r.y, w: r.width, h: r.height }, mobile()); document.documentElement.style.setProperty('--ox', r.x + r.width / 2 + 'px'); }
 
-/* ---------- helpers ---------- */
-const PURPOSE = {
-  NEW_CASE: 'A new situation',
-  CORRECTION_TRANSFER: 'Touched by the new page',
-  CONTRAST_CONTROL: 'Unchanged neighbour',
-  TARGETED_PRACTICE: 'Follow-up practice',
-  RECHECK: 'One more look',
-  REHEARSAL: 'Bounded rehearsal'
+/* real buttons, laid exactly over what the canvas draws */
+function place() {
+  const g = Cloth.geo(), S = g.s, X = x => (x - g.cam.x) * S, Y = y => (y - g.cam.y) * S, out = [], n = scene.n, box = (x, y, w, h) => `left:${X(x)}px;top:${Y(y)}px;width:${w * S}px;height:${h * S}px`, put = (tag, css, html, attrs) => out.push({ tag, css, html, attrs });
+  const overview = ['home', 'peek', 'nana', 'chalk'].includes(n), folding = n === 'nana' && scene.step === 'fold', T = mobile() ? 20 : 23;
+  if (overview) {
+    const ax = AX(), f = Cloth.folds, top = Y(Math.max(g.b.y0, 0)) - (g.b.y0 < 0 ? 7 * S : 4), left = X(g.b.x0) - 7, span = (v, a0, a1) => { const o = []; v.forEach(k => { const b = [0, 0, 1, 1][k] , c = [0, 1, 1, 0][k]; o.push({ k, a: b, b: c }); }); return o; };
+    const runs = (v, key) => { const o = []; span(v).forEach(e => { const l = o[o.length - 1]; l && l.val === e[key] ? l.to = e.k : o.push({ val: e[key], from: e.k, to: e.k }); }); return o; };
+    [[2, 'a', 2], [3, 'b', 1]].forEach(([i, key, lvl]) => { if (!f.includes(i)) runs(g.vis.c, key).forEach(e => { const x = X(g.colX(e.from)), w = X(g.colX(e.to) + g.W) - x; put('div', `left:${x}px;top:${top - lvl * T - 2}px;width:${w}px`, E(ax[i].v[e.val]), { class: 'ax h', title: ax[i].k }); }); });
+    [[0, 'a', 2], [1, 'b', 1]].forEach(([i, key, lvl]) => { if (!f.includes(i)) runs(g.vis.r, key).forEach(e => { const y = Y(g.rowY(e.from)), h = Y(g.rowY(e.to) + g.H) - y; put('div', `left:${left - lvl * T}px;top:${y}px;height:${h}px;width:${T - 1}px`, E(ax[i].v[e.val]), { class: 'ax v', title: ax[i].k }); }); });
+    if (scene.step !== 'pull' && (!folding || f.length)) g.cells.forEach(c => { const ctx = contexts()[c.i]; let name; if (folding) { const o = {}; AX().forEach((a, k) => { if (!f.includes(k)) o[a.k] = ctx[a.k]; }); name = `Stitch here: ${facts(o).join(', ')}. ${2 ** f.length} layers`; } else name = squareName(c.i); put('button', box(c.x, c.y, c.w, c.h), '', { class: 'sq', type: 'button', 'data-sq': c.i, 'aria-label': name, tabindex: c.i === focusSq || folding ? 0 : -1 }); });
+    if (folding) { const need = scene.want ? ax.map((a, i) => i).filter(i => !(ax[i].k in scene.want)) : []; ax.forEach((a, i) => { const on = f.includes(i); if (!on && scene.want && !need.some(k => !f.includes(k))) return; const col = i > 1, t = (i % 2 ? .76 : .24), w = mobile() ? .5 : 0, x = col ? X(g.b.x0 + (g.b.x1 - g.b.x0) * t) : X(g.b.x1) - (mobile() ? 34 : 6), y = col ? Y(Math.min(g.b.y1, g.b.y1)) - (mobile() ? 6 : 14) : Y(g.b.y0 + (g.b.y1 - g.b.y0) * t); put('button', `left:${x}px;top:${y}px`, E(on ? `unfold ${a.k}` : `fold ${a.k}`), { class: 'tab' + (need.includes(i) && !on ? ' nudge' : ''), type: 'button', 'data-fold': i, 'aria-pressed': on }); }); }
+    else if (!f.length) g.patches.forEach((p, k) => { const gp = state.gaps[k]; put('button', box(p.x, p.y, p.w, p.h), '', { class: 'sq', type: 'button', 'data-patch': k, 'aria-label': (gp.answer ? 'Sewn on later: ' : 'Never covered: ') + (gp.label || 'another situation') }); });
+  }
+  const act = document.activeElement?.dataset?.sq ?? document.activeElement?.dataset?.fold, was = document.activeElement?.parentElement === hits, kind = document.activeElement?.dataset?.fold !== undefined ? 'fold' : 'sq';
+  hits.style.transform = `translate(${g.ox}px,${g.oy}px) rotate(${g.rot}rad)`; hits.replaceChildren(...out.map(o => { const e = document.createElement(o.tag); e.style.cssText = o.css; e.innerHTML = o.html; for (const [k, v] of Object.entries(o.attrs)) e.setAttribute(k, v); return e; })); hits.classList.remove('moving');
+  if (was) hits.querySelector(`[data-${kind}="${act}"]`)?.focus({ preventScroll: true });
+}
+const squareName = i => { const c = contexts()[i], a = lastTry(c), m = pending(); return facts(c).join('. ') + '. ' + (scene.n === 'nana' ? label(evalRule(active(), c)) : m && same(m.context, c) ? 'Chalked: your next square' : !a ? 'Not met yet' : holds(a, c) ? 'Sewn, and it holds' : 'Loose: needs another look'); };
+const look = (w, d) => { hits.classList.add('moving'); return Cloth.look(w, d); };
+
+/* ---------- words ---------- */
+function speak(html, focus = true) { stopVoice(); if (performance.now() - (toast.at || 0) > 500) $('#toast').classList.remove('show'); say.innerHTML = html; say.scrollTop = 0; document.body.dataset.scene = scene.n === 'after' ? 'square' : scene.n; say.querySelectorAll('canvas[data-spool]').forEach(c => Cloth.spool(c, c.dataset.spool)); voiceLine(); nav(); const h = say.querySelector('h1,h2'); if (h) { h.tabIndex = -1; if (focus) h.focus({ preventScroll: true }); } const before = $('#stage').getBoundingClientRect(); layout.last !== before.height + '|' + before.y + innerWidth && (layout.last = before.height + '|' + before.y + innerWidth, layout()); }
+function nav() { const n = inbox().length, w = who(), b = $('#nana-btn'); b.innerHTML = (scene.n === 'nana' && !TOKEN ? 'Your side' : E(isRice() ? 'Nana’s side' : mobile() ? 'Their side' : w.N.length < 14 ? w.N + '’s side' : 'Their side')) + (n && scene.n !== 'nana' ? ` <b>${n}<span class="sr"> waiting</span></b>` : ''); b.hidden = state.revoked; $('#chest-btn').hidden = !!TOKEN; for (const [id, s] of [['#back-btn', 'back'], ['#chest-btn', 'chest']]) $(id).setAttribute('aria-current', scene.n === s); $('#back-btn').textContent = scene.n === 'back' ? 'Turn it back' : 'Turn it over'; }
+const go = (t, a, c = '') => `<button type="button" class="go ${c}" data-act="${a}">${t}</button>`, link = (t, a, x = '') => `<button type="button" class="link" data-act="${a}" ${x}>${t}</button>`;
+const spool = (a, t, p = '') => `<button type="button" class="spool" data-a="${a}" ${p}><canvas data-spool="${a}" aria-hidden="true"></canvas><span>${E(t)}</span></button>`;
+const source = r => r.version === 1 ? r.source.text.replace(/^Nana Rose's Sunday rice \(a fictional recipe\)\. /, '') : r.source.text;
+const knotOf = c => { let v = state.versions.length - 1; while (v > 0 && evalRule(state.versions[v - 1], c) === evalRule(active(), c)) v--; return state.versions[v]; };
+
+const WHY = { CORRECTION_TRANSFER: w => `The agent picked this square because ${w.p} new stitch runs through it, and you’d never met it.`, CONTRAST_CONTROL: w => `The agent picked this square because it sits right beside ${w.p} new stitch, and isn’t part of it.`, TARGETED_PRACTICE: () => 'The agent picked this as a close cousin of the one that slipped.', RECHECK: () => 'The agent brought this back because it had come loose.', REHEARSAL: () => 'You’ve met every square. This one was for practice.', NEW_CASE: () => 'The agent picked this because you’d never met it.' };
+
+/* ---------- scenes ---------- */
+const S = {
+  async home(o = {}) {
+    scene = { n: 'home' }; const w = who(), m = pending(), mine = state.attempts.filter(a => !a.seed), L = state.learning, loose = contexts().filter(c => { const a = lastTry(c); return a && !holds(a, c); }).length, moved = contexts().filter(c => { const a = lastTry(c); return a?.status === 'REVIEW_REQUIRED'; }).length;
+    if (state.revoked) { speak(`<h2>This cloth was withdrawn.</h2><p>${E(w.N)}’s words, recordings and answers are gone from it. The agent has stopped.</p><div class="row">${go('Open the chest', 'chest')}</div>`); paint(); return look('all', o.fast ? 0 : 900); }
+    let html, back = away?.items?.length || (intro && mine.length);
+    if (!mine.length && !back) html = `<h1>${E(w.N)} won’t always be here to ask.</h1><p>This is ${w.p} know-how as a cloth. Each square is one “it depends”. Work out what ${w.s} would do, and sew it in.</p><div class="row">${go('Take up the thread', 'square')}</div>${state.domain.fixture || state.domain.exception ? `<p class="small">${E(w.N)} and this routine are made up for the demo.</p>` : ''}`;
+    else if (back && intro) { const it = away?.items || [], by = k => it.filter(x => x.kind === k), lines = [];
+      for (const [k, t] of [['question_queued', `chalked a question for ${w.n}`], ['practice_prepared', 'chalked your next square']]) for (const s of ['cron_exec', 'manual_ui']) { const r = by(k).filter(x => x.source === s).pop(); if (r) lines.push(`<p class="chalked">At ${when(r.at)} the agent ${t}. <span class="tag">${s === 'cron_exec' ? 'on schedule' : 'started by hand'}</span></p>`); }
+      const c = by('correction').pop(), g = by('gap_answered').pop(), q = by('question_answered').pop(), t = by('teachback_review').pop(); if (c) lines.unshift(`<p><strong>${E(w.N)} sewed something new</strong> at ${when(c.at)}.</p>`); if (g) lines.unshift(`<p><strong>${E(w.N)} answered what you asked</strong> at ${when(g.at)}. It’s the new patch.</p>`); if (q) lines.push(`<p>${E(w.N)} answered the agent’s question.</p>`); if (t) lines.push(`<p>${E(w.N)} read your words.</p>`);
+      html = `<h1>${c || g ? E(w.N) + ' was here.' : 'You’re back.'}</h1>${lines.join('') || `<p>Nothing moved while you were away. Your square is where you left it.</p>`}${loose ? `<p>${cap(pl(loose, 'square is', 'squares are'))} loose and ${loose === 1 ? 'needs' : 'need'} another look.</p>` : ''}<div class="row">${m ? go('Pick up your square', 'square') : go('Chalk me another', 'next')}</div>`; }
+    else html = `<h2>${loose ? cap(pl(loose, 'square is', 'squares are')) + ' loose.' : L.supported === 16 ? 'You carry the whole cloth.' : cap(num(L.supported)) + ' sewn by you, and holding.'}</h2><p>${loose ? `${moved ? `${w.N} changed what ${w.s} ${w.v('does', 'do')}${moved < loose ? ' in some, and your thread slipped in others' : ' there'}. ` : 'Your thread slipped there. '}` : ''}Touch any square to see it up close.</p><div class="row">${m ? go('Sew the chalked square', 'square') : go('Chalk me another', 'next')}</div><div class="row">${link(`Ask what ${w.s} never said`, 'edge')}${link('See what the agent did', 'chalk')}${state.versions.length > 1 || mine.length > 2 ? link('Tell the next person', 'pass') : ''}</div>`;
+    speak(html, !o.first); paint(); await look('all', o.fast ? 0 : 1000); intro = false;
+  },
+  async peek(i) { scene = { n: 'peek', i }; focusSq = i; const c = contexts()[i], a = lastTry(c), m = pending(), w = who(); if (m && same(m.context, c)) return S.square(); const k = knotOf(c), ok = holds(a, c);
+    speak(`<ul class="facts">${facts(c).map(f => `<li>${E(f)}. </li>`).join('')}</ul>${a ? `<p>${w.S || cap(w.s)}${w.d} do this: <strong>${E(lc(label(evalRule(active(), c))))}</strong>.</p><p class="small">${ok ? (a.seed ? 'The pale stitch is sample history for this demo, not yours.' : `Your stitch from ${state.versions.length > 1 ? 'knot ' + a.version : 'earlier'} holds.`) : a.status === 'REVIEW_REQUIRED' ? `You had this right. Then ${w.s} changed it, so ${a.seed ? 'the sample' : 'your'} stitch came loose.` : 'Your thread slipped here.'} The answer is held by knot ${k.version}${k.version > 1 ? `, approved by ${E(hand(k.source.approved_via))}` : ''}.</p>` : `<p>You haven’t met this square yet. The agent will chalk it when it’s the most useful next one.</p>`}<div class="row">${go(m ? 'Sew the chalked square' : 'Chalk me another', m ? 'square' : 'next')}${link('See the cloth', 'home')}</div>`); paint(); const u = Cloth.cell(i); u.hot = true; Cloth.redraw(); await look('all', 500); },
+  async square() { const m = pending(), w = who(); if (!m) { const r = await post('next'); if (!pending()) { toast('Every square has been met. Nothing left to chalk.'); return S.home(); } return S.square(); }
+    scene = { n: 'square', i: idx(m.context), m }; const first = !state.attempts.some(a => !a.seed), v1 = active();
+    speak(`<ul class="facts">${facts(m.context).map(f => `<li>${E(f)}. </li>`).join('')}</ul>${first ? `<p class="small">${cap(w.s)} once said: <strong>“${E(source(v1))}”</strong></p>` : ''}<h3 id="ask">What would ${E(w.n)} do? ${mobile() ? '' : 'Drag a thread onto the square, or just pick one.'}</h3><div class="spools" role="group" aria-labelledby="ask">${['FOLD', 'SCORE', 'REVERSE'].map(a => spool(a, label(a))).join('')}${spool('ASK', 'I don’t know. Show me')}</div>${first ? '' : `<details><summary>Hear ${w.o} again first</summary>${state.versions.map(r => `<p class="small">“${E(source(r))}”</p>`).join('')}</details>`}`);
+    say.querySelector('.facts').tabIndex = -1; say.querySelector('.facts').focus({ preventScroll: true }); paint('learner', { noask: true }); await look({ cell: scene.i }); },
+  async answer(a, from) {
+    const { m, i } = scene; if (scene.n !== 'square' || busy || scene.done) return; scene.done = true; const g = Cloth.geo(), c = g.cells.find(c => c.i === i), tx = g.ox + (c.x + c.w / 2 - g.cam.x) * g.s, ty = g.oy + (c.y + c.h / 2 - g.cam.y) * g.s;
+    if (a !== 'ASK' && from && !Cloth.reduce.matches) for (let t = from.t || 0; t <= 1; t += .07) { Cloth.thread({ x0: from.x, y0: from.y, x: from.x + (tx - from.x) * t, y: from.y + (ty - from.y) * t, col: Cloth.colour(a), auto: true }); await wait(16); }
+    Cloth.thread(null); const r = await post('attempt', { mission: m.id, response: a, why: '' }); if (!r) { scene.done = false; return; } last = r; const ok = r.status === 'SUPPORTED', w = who(), right = r.expected;
+    if (a !== 'ASK') { Snd.pluck(NOTE[a]); const iv = setInterval(() => Snd.knock(.05), 130); await Cloth.sew(i, { layer: 'color', ans: a }, { kind: ok ? '' : 'slip', dur: ok ? 1500 : 1700 }); clearInterval(iv); }
+    if (ok) { Cloth.update(i, { sash: 'ok', layer: 'color', ans: right }); Snd.pluck(NOTE[right] * 1.5, .14); Snd.pluck(NOTE[right] * 2, .1, .12); } else { Snd.knock(.25); Cloth.sew(i, { layer: 'color', ans: right }, { dur: 900 }).then(() => Cloth.update(i, { sash: 'loose' })); }
+    const tr = state.transfer, both = tr && tr.supported === 2, half = tr && m.purpose === 'CORRECTION_TRANSFER' && ok; let next = storyReady() ? go(`${E(w.N)} has something to add`, 'voice', 'red') : both && !state.teachbacks.length ? go('Tell the next person', 'pass') : go('Next square', 'next');
+    scene = { n: 'after', i }; speak(`<h2>${ok ? both && m.purpose !== 'NEW_CASE' ? 'You know where it stops.' : 'It holds.' : a === 'ASK' ? 'Then watch.' : 'It slips out.'}</h2><p>${ok ? (both ? `You carried ${w.p} exception, and you left the square beside it alone.` : half ? `${w.p === 'her' ? 'Her' : 'Their'} new stitch travelled with you.` : m.purpose === 'CONTRAST_CONTROL' ? `Right: ${w.p} exception doesn’t reach here.` : `That’s what ${w.s}${w.d} do.`) : `${cap(w.s)}${w.d} do this: <strong>${E(lc(label(right)))}</strong>.`}</p>${ok ? '' : `<p class="quote">“${E(source(knotOf(m.context)))}”</p>`}<p class="small chalked">${WHY[m.purpose](w)}</p><div class="row">${next}${link('See the cloth', 'home')}</div>`); },
+  async voice() { scene = { n: 'voice' }; const w = who(), x = state.domain.exception; speak(`<h2>${E(w.N)} remembers something.</h2><p class="quote">“${E(x.note)}”</p>${voiceUI('note', x.note)}<div class="row">${go(`Take up ${w.p} needle`, 'nana', 'red')}</div><p class="small">In this demo you sit in for ${w.o}. Only ${w.p} side can change what the cloth says.</p>`); paint(); Snd.pluck(110, .2); look('all'); },
+
+  /* ----- her side: fold, stitch, pull ----- */
+  async nana(pick) {
+    const w = who(), list = inbox(); scene = { n: 'nana' }; Cloth.setFolds([]); const it = pick || list[0];
+    if (!it) { speak(`<h2>This is everything ${w.s} ${w.v('knows', 'know')}.</h2><p>All sixteen squares, in ${w.p} thread. Nothing is waiting for ${w.o}.</p><div class="row">${go('Sew an exception', 'free', 'red')}</div><div class="row">${link('Ask me something', 'askme')}${TOKEN ? '' : link(`Send ${w.o} a private link`, 'link')}</div>`); paint('nana'); return look('all'); }
+    scene.it = it; const more = list.length > 1 && !pick ? `<p class="small">${cap(pl(list.length - 1, 'more thing waits', 'more things wait'))} after this.</p>` : '';
+    if (it.t === 'story') return S.fold(state.domain.exception.when, state.domain.exception.answer, state.domain.exception.note);
+    if (it.t === 'question') { const q = it.q, h = state.agent.hypotheses, y = h.filter(x => matches(x, q.context)).length; speak(`<h2>${w.v('She', 'They')} ${w.v('has', 'have')} one question to answer.</h2><ul class="facts">${facts(q.context).map(f => `<li>${E(f)}. </li>`).join('')}</ul><p>${E(state.domain.question)}</p><div class="chips">${[['YES', 'Yes, different'], ['NO', 'No, same as usual'], ['UNKNOWN', 'I can’t say']].map(([v, t]) => `<button type="button" class="chip" data-q="${v}">${t}</button>`).join('')}</div><p class="small chalked">Each chalk tick is an exception ${w.s} might make. The agent picked this square because either answer rubs out ticks: yes leaves ${y}, no leaves ${h.length - y}.</p>${more}`); paint('nana', { ticks: true }); return look('all'); }
+    if (it.t === 'gap') { const g = it.g; speak(`<h2>Something ${w.s} never covered.</h2><p>${E(facts(g.context).join('. '))}. But the ${E(Object.keys(g.context).find(k => g.context[k] === 'other'))} is <strong>${E(g.label || 'something else')}</strong>.</p><label for="gap-t">What would ${E(w.n)} say?</label><textarea id="gap-t" maxlength="500"></textarea><p class="small">It will be quoted for this one situation. It won’t change the sixteen squares.</p><div class="row">${go('Sew it on as a patch', 'patch', 'red')}</div>${more}`); paint('nana'); return look('all'); }
+    speak(`<h2>Someone is passing it on.</h2><p class="quote">“${E(it.x.text)}”</p><p>Is that ${w.p} idea?</p><div class="chips"><button type="button" class="chip" data-rev="APPROVED">Yes, that’s it</button><button type="button" class="chip" data-rev="NEEDS_ADJUSTMENT">Not quite</button></div>${more}`); paint('nana'); look('all');
+  },
+  async fold(want, ans, note, hint) { scene = { n: 'nana', step: 'fold', want, ans, note, hint }; paint('nana', { noask: true }); foldWords(); await look('packet'); },
+  async edge() { scene = { n: 'edge', k: null }; const w = who(); speak(`<h2>Step off the edge.</h2><p>Life isn’t sixteen squares. What’s different where you are?</p><div class="chips">${AX().map(a => `<button type="button" class="chip" data-k="${E(a.k)}" aria-pressed="false">${E(cap(a.k))}</button>`).join('')}</div><label for="edge-t">What is it instead?</label><input type="text" id="edge-t" maxlength="60" placeholder="${isRice() ? 'an induction plate, wild rice…' : 'something never mentioned'}"><div class="row">${go('Ask the cloth', 'asked')}${link('Never mind', 'home')}</div>`); paint(); look('all'); },
+  async pass() { scene = { n: 'pass' }; const w = who(); speak(`<h2>Say it your way.</h2><p>Someone will stand where you’re standing. What would you tell them about ${E(w.n)}’s way?</p><textarea id="pass-t" maxlength="1000" aria-label="Your words" placeholder="${isRice() ? 'Old rice is thirsty. But watch a thin pot…' : 'In your own words'}"></textarea>${mic('pass-t')}<div class="row">${go(`Ask ${E(w.n)} if it’s right`, 'pass-ask')}${link('Keep it for myself', 'pass-keep')}</div>`); paint(); look('all'); },
+  async chalk() { const g = state.agent, w = who(), q = queuedQ(), pq = g.preview_question, d = g.draft, rs = state.receipts.slice(-4).reverse(); scene = { n: 'chalk' };
+    speak(`<h2>The agent only has chalk.</h2><p>It works out what to practise and what to ask, and marks the cloth. It can’t sew. Nothing it draws becomes ${E(w.n)}’s answer.</p><div class="tally"><div><b>${g.cron_runs}</b>on schedule</div><div><b>${g.manual_runs}</b>started by hand</div></div>${g.cron_runs ? '' : '<p class="small">No scheduled run has happened on this cloth yet.</p>'}${rs.length ? `<div><h3>Done</h3>${rs.map(r => `<p class="small">${when(r.at)}: ${r.kind === 'question_queued' ? `chalked a question for ${E(w.n)}` : 'chalked a square to practise'}. ${r.source === 'cron_exec' ? 'On schedule.' : 'By hand.'}</p>`).join('')}</div>` : ''}${g.upcoming.length || pq ? `<div><h3>Planned, not done</h3>${g.upcoming.length ? `<p class="small">If your next square holds: the ${pl(g.upcoming.length, 'corner-marked square')}.</p>` : ''}${pq ? `<p class="small">Would ask ${E(w.n)}: “${E(facts(pq.context).join('. '))}. ${E(state.domain.question)}” It narrows ${pq.candidates} possible exceptions to ${Math.min(pq.yes_split, pq.no_split)} or ${Math.max(pq.yes_split, pq.no_split)}.</p>` : ''}</div>` : ''}${q ? `<p class="small chalked">One question is waiting on ${E(w.n)}’s side.</p>` : ''}${d ? `<p class="small chalked">${cap(w.p)} answers point to one place: ${E(facts(d.when).join(', ').toLowerCase())}. Only ${w.s} can say what happens there.</p>` : ''}<div class="row">${go('Run it now, by hand', 'tick')}${link('See the cloth', 'home')}</div><details><summary>How it decides</summary><p>No language model. It keeps ${g.candidates} exception patterns that still fit ${w.p} answers and picks the question with the lowest expected effort (${E(pq?.policy || q?.policy || 'exact solver')}${pq ? `, effort ${pq.cost}, gain ${pq.gain} bits` : ''}). Practice goes to unmet squares nearest a change or a slip. Sprites runs it once per schedule with <code>app.server cron</code>; “by hand” is this button.</p></details>`); paint('learner', { plan: true }); look('all'); },
+  async back(sel) { const w = who(), turned = Cloth.isBack(); scene = { n: 'back' }; const tb = state.teachbacks;
+    const V = state.versions, diff = n => n ? contexts().map((c, i) => evalRule(V[n], c) !== evalRule(V[n - 1], c) ? i : -1).filter(i => i >= 0) : [];
+    speak(`<h2>The back shows how it was made.</h2><p>Every answer hangs from a knot: who said it, and when. Touch one to find its squares.</p><ol class="knots">${V.map((r, n) => `<li><button type="button" data-knot="${n}"><h3>Knot ${r.version}${n ? `: ${pl(diff(n).length, 'square')} changed` : ': the first telling'}</h3><p class="small">“${E(source(r))}”</p><p class="small">${n ? `Approved by ${E(hand(r.source.approved_via))}, ${when(r.at)}` : r.source.kind === 'fictional fixture' ? 'Written for this demo. Nana Rose is fictional.'.replace('Nana Rose', E(w.N)) : 'Approved when the cloth was started, ' + when(r.at)}</p></button></li>`).join('')}</ol>${tb.length ? `<div><h3>Passed on</h3>${tb.map(t => `<p class="small">“${E(t.text)}” <span class="tag">${({ SELF_PRACTICE: 'kept by you', AWAITING_CONTRIBUTOR: `waiting for ${E(w.n)}`, APPROVED: `${E(w.n)} agreed`, NEEDS_ADJUSTMENT: 'not quite', REVIEW_REQUIRED: 'cloth changed since' })[t.status]}</span></p>`).join('')}</div>` : ''}<details><summary>Fingerprints</summary>${V.map(r => `<p>Knot ${r.version}: ${E(r.hash)}</p>`).join('')}<p>If a page’s rule no longer matches its fingerprint, the cloth answers nothing.</p></details><details><summary>Take ${w.p} words back</summary><p>This removes ${E(w.n)}’s words, recordings and every answer from this cloth. It can’t be undone.</p><button type="button" class="link" data-act="revoke">Withdraw everything</button></details>`);
+    if (!turned) { paint(TOKEN ? 'nana' : 'learner'); await turn(true); } },
+  async chest() { scene = { n: 'chest' }; const w = who(); let c = []; try { c = (await (await fetch('/api/chest', { cache: 'no-store' })).json()).cloths || []; } catch { } if (scene.n !== 'chest') return;
+    const cols = ['#e9a92a', '#d8412f', '#f0e4c9', '#b9f0d8'];
+    speak(`<h2>The cloth chest</h2><div class="shelf">${c.map((x, i) => `<button type="button" data-open="${x.index}" data-c="${cols[i % 4]}">${E(x.title)}<small>${x.withdrawn ? 'Nothing left on it' : `${x.sewn} of ${x.total} sewn by you`}${x.current ? ', open now' : ''}</small></button>`).join('')}</div><div><h3>Start another</h3><p class="small">A cloth works for anything with an “it depends”.</p></div><div class="row">${link('Welcome someone home', 'new-welcome')}${link('Nana Rose’s rice, from the start', 'new-rice')}</div><div class="row">${go('Weave your own', 'own')}</div>`); say.querySelectorAll('[data-c]').forEach(b => b.style.setProperty('--c', b.dataset.c)); paint(); look('all'); },
+  async own() { scene = { n: 'chest' }; speak(`<h2>Weave your own</h2><p class="small">Something you’d be sad to lose. Keep it non-private: this is a demo.</p><label for="o-t">What is it?</label><input type="text" id="o-t" maxlength="100" placeholder="Grandpa’s tea"><label for="o-p">Who knows how?</label><input type="text" id="o-p" maxlength="40" placeholder="Grandpa"><h3>It depends on…</h3>${[['the guest', 'family', 'stranger'], ['the hour', 'morning', 'night'], ['the weather', 'cold', 'hot'], ['the pot', 'clay', 'tin']].map((r, i) => `<div class="cond"><input type="text" maxlength="40" data-ax="${i}" aria-label="Condition ${i + 1}" placeholder="${r[0]}"><input type="text" maxlength="40" data-av="${i}" aria-label="Condition ${i + 1}, one way" placeholder="${r[1]}"><input type="text" maxlength="40" data-bv="${i}" aria-label="Condition ${i + 1}, other way" placeholder="${r[2]}"></div>`).join('')}<h3>So you either…</h3>${['FOLD', 'SCORE', 'REVERSE'].map((a, i) => `<input type="text" id="o-${i}" maxlength="150" aria-label="Thing to do ${i + 1}" placeholder="${['the usual way, for the first “one way”', 'the usual way, for the first “other way”', 'the exception, for later'][i]}">`).join('')}<label for="o-s">Say the usual way in a sentence</label><textarea id="o-s" maxlength="1000"></textarea>${mic('o-s')}<div class="row">${go('Start this cloth', 'create')}${link('Back', 'chest')}</div>`); }
 };
-function purposeLabel(code) {
-  if (code === 'NEW_CASE') return isRice() ? 'A new pot' : 'A new situation';
-  return PURPOSE[code] || 'New situation';
+async function turn(on) { const t = $('#turner'); hits.classList.add('moving'); if (Cloth.isBack() === on) return; Snd.knock(.12); if (Cloth.reduce.matches) { Cloth.turn(on); return look(on ? 'back' : 'all', 0); } Cloth.look('back', 450); const a = (f, to) => t.animate([{ transform: `rotateY(${f}deg)` }, { transform: `rotateY(${to}deg)` }], { duration: 430, easing: f ? 'ease-out' : 'ease-in', fill: 'forwards' }).finished; await a(0, 90); Cloth.turn(on); await a(-90, 0); t.getAnimations().forEach(x => x.cancel()); }
+
+/* ---------- fold, stitch, unfold, pull ---------- */
+const openAxes = () => AX().filter((_, i) => !Cloth.folds.includes(i));
+function foldWords() {
+  const w = who(), n = Cloth.folds.length, want = scene.want, left = want ? AX().filter((a, i) => !(a.k in want) && !Cloth.folds.includes(i)) : [], free = !want, list = a => a.map(x => 'the ' + x.k).join(' and ');
+  const ready = want ? !left.length : n > 0;
+  speak(`<h2>${ready ? `${cap(num(2 ** n))} layers. One stitch.` : n ? 'Good. One more.' : want ? `This is all ${w.s} ${w.v('knows', 'know')}.` : 'Where does it differ?'}</h2>${want ? `<p class="quote">“${E(scene.note)}”</p>` : ''}<p>${ready ? (want ? `Put ${w.p} needle where ${w.s} ${w.v('means', 'mean')}: <strong>${E(facts(want).join(', ').toLowerCase())}</strong>.` : 'Pick the thread, then touch the square you mean. Fold more if more doesn’t matter.') : want ? `${cap(w.s)} didn’t mention ${list(left)}. So fold ${left.length > 1 ? 'them' : 'it'} away.` : 'Fold away whatever doesn’t matter. Use the tabs on the cloth.'}</p>${scene.hint ? `<p class="small chalked">The agent points at: ${E(facts(scene.hint).join(', ').toLowerCase())}. It may be wrong.</p>` : ''}${free && n ? `<div class="spools" role="group" aria-label="Thread">${['FOLD', 'SCORE', 'REVERSE'].map(a => spool(a, label(a), `aria-pressed="${scene.ans === a}"`)).join('')}</div>` : ''}<div class="row">${link('Leave it', 'nana-out')}</div>`, false);
+  $('#live').textContent = say.querySelector('h2').textContent + ' ' + say.querySelectorAll('p')[want ? 1 : 0]?.textContent;
 }
-function provenance(r) {
-  const k = r.source.kind;
-  if (k === 'fictional fixture') return 'Fictional fixture written for this demo';
-  if (k === 'sandbox contributor-approved instruction') return 'Approved by the person who started this practice';
-  return `Approved by ${VIA[r.source.approved_via] || 'the owner'} · ${fmt(r.at)}`;
+async function toggleFold(i) {
+  if (scene.step !== 'fold' || scene.moving) return; const a = AX()[i], f = Cloth.folds, on = f.includes(i); if (!on && scene.want && a.k in scene.want) { Snd.knock(.2); return toast(`${cap(who().s)} did mention the ${a.k}. Keep it open.`); } if (!on && f.length === 3) return toast('Keep at least one thing that matters.');
+  scene.moving = true; hits.classList.add('moving'); Snd.knock(.14); const nx = on ? f.filter(x => x !== i) : [...f, i]; if (on) { await Cloth.fold(nx); } else await Cloth.fold(nx); Snd.knock(.2); foldWords(); await look('packet', 600); scene.moving = false; place();
 }
-function notePage(r, latest) {
-  return `<article class="page ${latest ? 'latest' : ''}"><div class="page-head"><span class="pg">Page ${r.version}${latest && r.version > 1 ? ' · new' : ''}</span><span class="prov">${E(provenance(r))}</span></div>
-    <p class="hand">${E(r.source.text)}</p></article>`;
+async function stitch(i) {
+  if (scene.moving) return; const f = Cloth.folds, c = contexts()[i], w = who(), cond = {}; openAxes().forEach(a => cond[a.k] = c[a.k]); if (!f.length) return;
+  if (scene.want && (f.length !== 4 - Object.keys(scene.want).length)) return toast('Fold first. The stitch has to reach every square it’s true for.'); if (scene.want && !matches(scene.want, c)) { Snd.knock(.2); return toast(`Not there. ${cap(w.s)} said: ${facts(scene.want).join(', ').toLowerCase()}.`); } if (!scene.ans) return toast('Pick a thread first.');
+  scene.moving = true; hits.classList.add('moving'); const hitsI = contexts().map((x, k) => matches(cond, x) ? k : -1).filter(k => k >= 0); hitsI.forEach((k, n) => { Cloth.update(k, { cross: true }); Snd.knock(.22, n * .09); }); Snd.pluck(NOTE[scene.ans], .2); await wait(900);
+  await look('all', 650); let s = [...f]; while (s.length) { s = s.slice(0, -1); await Cloth.fold(s, 850); hitsI.forEach((_, n) => n < 2 && Snd.pluck(NOTE[scene.ans] * (1 + n * .25), .1, n * .08)); }
+  scene.cond = cond; scene.hits = hitsI; scene.step = 'pull'; scene.moving = false; const diff = hitsI.filter(k => evalRule(active(), contexts()[k]) !== scene.ans), already = hitsI.length - diff.length, lose = diff.filter(k => { const a = lastTry(contexts()[k]); return a && holds(a, contexts()[k]); }).length; scene.diff = diff;
+  await look('all', 500);
+  if (!diff.length) { speak(`<h2>It’s already sewn that way.</h2><p>${cap(w.s)} ${w.v('does', 'do')} this there already, so there is nothing to change.</p><div class="row">${go('Fold again', 'refold')}</div>`); paint('nana'); return; }
+  speak(`<h2>It came out in ${pl(hitsI.length, 'place')}.</h2><p>Pull it tight and ${diff.length === 1 ? 'that square changes' : `${num(diff.length)} squares change`} to: <strong>${E(lc(label(scene.ans)))}</strong>. The other ${num(16 - diff.length)} stay as they are.${already ? ` ${cap(num(already))} already said so.` : ''}${lose ? ` ${cap(pl(lose, 'practice stitch', 'practice stitches'))} there will come loose.` : ''}</p><label for="words">In ${w.p} words</label><textarea id="words" maxlength="1000">${E(scene.note || '')}</textarea>${scene.want || TOKEN ? '' : mic('words')}<button type="button" class="pull" data-act="pull"><i></i><span>Pull it through to approve</span></button><div class="row">${link('Fold again', 'refold')}${link('Leave it', 'nana-out')}</div>`);
+}
+async function approve() {
+  if (scene.step !== 'pull' || busy) return; const note = $('#words').value.trim(), w = who(); if (!note) { $('.pull')?.style.setProperty('--p', 0); $('#words').focus(); return toast(`Add ${w.p} words first. They go on the knot.`); }
+  const was = contexts().map(c => ({ ans: evalRule(active(), c), held: (a => a && holds(a, c))(lastTry(c)) })), p = $('.pull'); p?.style.setProperty('--p', 1);
+  const r = await post('correct', { condition: scene.cond, answer: scene.ans, note, approved: true, version: active().version, ...(audioId ? { clip: audioId } : {}) }); if (!r) { p?.style.setProperty('--p', 0); return; } audioId = null;
+  /* what moves now is the difference between two stored versions, not what we predicted */
+  const ch = contexts().map((c, i) => evalRule(active(), c) !== was[i].ans ? i : -1).filter(i => i >= 0), loose = ch.filter(i => was[i].held); scene.step = 'ripple'; say.querySelectorAll('button,textarea').forEach(b => b.disabled = true); hits.replaceChildren();
+  await Promise.all(ch.map(async (i, n) => { await wait(n * 420); Cloth.update(i, { cross: false }); const iv = setInterval(() => Snd.knock(.05), 140); await Cloth.sew(i, { layer: 'color', ans: evalRule(active(), contexts()[i]) }, { dur: 1700 }); clearInterval(iv); if (loose.includes(i)) Cloth.update(i, { sash: 'loose' }); Snd.pluck(NOTE.REVERSE * [1, 1.125, 1.25, 1.5][n % 4], .15); }));
+  const still = state.attempts.filter((a, i) => a.status === 'SUPPORTED').length; scene = { n: 'nana', step: 'done' }; speak(`<h2>${cap(num(ch.length))} changed. ${cap(num(16 - ch.length))} didn’t move.</h2><p>${loose.length ? `${cap(pl(loose.length, 'practice stitch', 'practice stitches'))} came loose, because what ${loose.length === 1 ? 'it' : 'they'} proved isn’t true any more. ` : ''}${still ? `${cap(num(still))} still ${still === 1 ? 'holds' : 'hold'}.` : ''}</p><p class="chalked">${state.transfer ? 'The agent has chalked two squares for the learner: one the stitch runs through, and the one right beside it.' : 'The agent has chalked the next square.'}</p><div class="row">${TOKEN ? go('Done for now', 'nana') : go('Back to your side', 'homeward')}</div>`); place();
 }
 
-/* ---------- Living Agent Strip (real, honest autonomy) ---------- */
-function agentStrip() {
-  const ag = state.agent;
-  if (!ag) return '';
-  const cov = ag.coverage;
-  const pctOk = Math.round((cov.verified / cov.total) * 100);
-  const pctWarn = Math.round((cov.review_needed / cov.total) * 100);
-  const q = ag.queued_question;
-  const pq = ag.preview_question;
-  const lr = ag.last_receipt;
-  const srcTag = lr ? (lr.source === 'cron_exec' ? '<span class="tag live">Scheduled Sprite</span>' : '<span class="tag manual">Manual run</span>') : '<span class="tag">Idle locally</span>';
+/* ---------- hands ---------- */
+const val = s => $(s)?.value.trim() || '';
+async function start(p) { const r = await post('create_skill', { approved: true, ...p }); if (r) { away = null; intro = true; last = null; focusSq = 0; Cloth.setFolds([]); S.home(); } }
+const ACT = {
+  home: () => S.home(), homeward: () => S.home(), square: () => S.square(), edge: () => S.edge(), chalk: () => S.chalk(), pass: () => S.pass(), voice: () => S.voice(), nana: () => S.nana(), chest: () => S.chest(), own: () => S.own(),
+  next: async () => { if (!pending()) await post('next'); pending() ? S.square() : (toast('Every square has been met. Nothing left to chalk.'), S.home()); },
+  free: () => { const d = state.agent.draft; S.fold(null, null, '', d?.when); },
+  refold: async () => { const { want, ans, note, hint } = scene; S.fold(want, want ? ans : null, note, hint); }, 'nana-out': () => { Cloth.setFolds([]); TOKEN ? S.nana() : S.home(); },
+  pull: () => approve(), askme: async () => { const r = await post('ask_me'); if (r) queuedQ() ? S.nana() : (toast('The agent has nothing left to ask about this page.'), S.nana()); },
+  asked: async () => { const t = val('#edge-t'), k = scene.k, w = who(); if (!k) return toast('Pick what’s different first.'); if (!t) { $('#edge-t').focus(); return toast('Say what it is instead.'); } const base = (pending() || state.attempts[state.attempts.length - 1])?.context || contexts()[0], ctx = { ...base, [k]: 'other' }; const r = await post('boundary', { context: ctx }); if (!r) return; const old = state.gaps.find(g => g.answer && g.label.toLowerCase() === t.toLowerCase() && g.context[k] === 'other');
+    scene.ctx = ctx; scene.t = t; if (old) { speak(`<h2>${cap(w.s)} answered that.</h2><p class="quote">“${E(old.answer.note)}”</p><p class="small">${E(facts(old.context).join('. '))}, with ${E(old.label)}. Approved by ${E(hand(old.answer.via))}. It was said for that situation only.</p><div class="row">${go('See the cloth', 'home')}</div>`); return; }
+    if (r.result !== 'ASK') return toast('The cloth does cover that.'); Snd.pluck(98, .2); speak(`<h2>${cap(w.s)} never said. I won’t guess.</h2><p>${E(facts(ctx).join('. '))}. And for the ${E(k)}: <strong>${E(t)}</strong>. Nothing ${w.s} approved reaches that far.</p><div class="row">${go(`Leave it for ${E(w.n)}`, 'flag')}${link('Ask something else', 'edge')}</div>`); },
+  flag: async () => { const w = who(), r = await post('flag_gap', { context: scene.ctx, label: scene.t }); if (!r) return; paint(); await look('all'); speak(`<h2>Chalked beside the cloth.</h2><p>It stays an open question until ${E(w.n)} answers it. If ${w.s} ${w.v('does', 'do')}, ${w.p} words get sewn on as a patch.</p><div class="row">${go(`Go to ${E(w.n)}’s side`, 'gapnana', 'red')}${link('Carry on', 'home')}</div>`); place(); },
+  gapnana: () => S.nana({ t: 'gap', g: openGaps().slice(-1)[0] }),
+  patch: async () => { const g = scene.it.g, t = val('#gap-t'), w = who(); if (!t) { $('#gap-t').focus(); return toast(`Add ${w.p} words first.`); } const r = await post('answer_gap', { gap: g.id, note: t, approved: true }); if (!r) return; Snd.pluck(NOTE.REVERSE, .2); Snd.knock(.2, .1); paint('nana'); speak(`<h2>Sewn on.</h2><p>The cloth is bigger than it was. ${cap(w.p)} words answer that one situation, and the agent still won’t stretch them further.</p><div class="row">${inbox().length ? go('Next', 'nana') : TOKEN ? go('Done for now', 'nana') : go('Back to your side', 'homeward')}</div>`); look('all'); },
+  'pass-ask': () => passOn(true), 'pass-keep': () => passOn(false),
+  tick: async () => { const r = await post('manual_tick'); if (r) { await S.chalk(); toast(r.queued ? 'Done. Logged as started by hand.' : 'It looked, and there was nothing useful to add.'); } },
+  link: async () => { const r = await post('desk_link'); if (!r) return; const u = location.origin + '/nana/' + r.token, w = who(); speak(`<h2>${cap(w.p)} own way in.</h2><p>Whoever opens this can sew as ${E(w.n)} on this cloth, and nothing else. Send it only to ${w.o}.</p><input type="text" readonly id="deskurl" aria-label="Private link" value="${E(u)}"><div class="row">${go('Copy it', 'copy')}${link('Done', 'nana')}</div>`); },
+  copy: async () => { $('#deskurl').select(); try { await navigator.clipboard.writeText($('#deskurl').value); toast('Copied.'); } catch { toast('Select it and copy.'); } },
+  revoke: async () => { if (!confirm('Withdraw everything on this cloth? It can’t be undone.')) return; if (await post('revoke', { confirmed: true })) { await turn(false); S.home(); } },
+  'new-welcome': () => start({ template: 'welcome' }), 'new-rice': () => start({ template: 'rice' }),
+  create: () => { const axes = [0, 1, 2, 3].map(i => ({ name: val(`[data-ax="${i}"]`), a: val(`[data-av="${i}"]`), b: val(`[data-bv="${i}"]`) })), blank = [...say.querySelectorAll('input[type=text],textarea')].find(e => e.id !== 'o-p' && !e.value.trim()); if (blank) { blank.focus(); return toast('Fill this one in too.'); } start({ template: 'custom', title: val('#o-t'), persona: val('#o-p'), axes, actions: [0, 1, 2].map(i => val('#o-' + i)), source: val('#o-s'), ...(audioId ? { clip: audioId } : {}) }); audioId = null; }
+};
+async function passOn(ask) { const t = val('#pass-t'), w = who(); if (!t) { $('#pass-t').focus(); return toast('A sentence is enough.'); } const r = await post('teachback', { text: t, request_review: ask, ...(audioId ? { clip: audioId } : {}) }); audioId = null; if (r) { scene = { n: 'home' }; speak(`<h2>${ask ? `Waiting for ${E(w.n)}.` : 'Kept.'}</h2><p class="quote">“${E(t)}”</p><p>${ask ? 'You don’t have to wait to keep sewing.' : 'It’s on the back of the cloth.'}</p><div class="row">${go('Carry on', 'next')}${link('See the cloth', 'home')}</div>`); place(); } }
 
-  return `<section class="card agent-strip" aria-label="Living knowledge agent">
-    <div class="agent-head">
-      <div class="agent-title"><span class="pulse-dot" aria-hidden="true"></span><strong>Agent brief</strong>${srcTag}</div>
-      <span class="fine">${ag.cron_runs} scheduled · ${ag.manual_runs} manual receipt${ag.manual_runs === 1 ? '' : 's'} · ${ag.safety.unapproved_active} unapproved rules active</span>
-    </div>
-    <p class="agent-why">${E(ag.why_current)}</p>
-    <div class="agent-metrics">
-      <div class="am"><strong>${cov.verified}/${cov.total}</strong><span>verified on p.${active().version}</span></div>
-      <div class="am"><strong>${cov.review_needed}</strong><span>need another look</span></div>
-      <div class="am"><strong>${ag.gaps}</strong><span>open gaps queued</span></div>
-    </div>
-    <div class="coverage-bar" aria-label="Coverage progress">
-      ${pctOk ? `<div class="coverage-seg ok" data-pct="${pctOk}"></div>` : ''}
-      ${pctWarn ? `<div class="coverage-seg warn" data-pct="${pctWarn}"></div>` : ''}
-    </div>
-    ${q ? `<div class="agent-nextq"><strong>Waiting for ${E(persona())}:</strong> ${E(short(q.context))} — narrows <b>${q.candidates}</b> possible exceptions at lowest effort. <button type="button" class="link" data-act="open-desk">Answer on desk</button></div>`
-      : pq ? `<div class="agent-nextq"><strong>Next question ranked #1:</strong> ${E(short(pq.context))} — splits <b>${pq.candidates}</b> possible exceptions (${pq.yes_split} vs ${pq.no_split}) at effort ${pq.cost}.</div>`
-      : `<div class="agent-nextq"><strong>Question queue quiet:</strong> ${state.questions_enabled ? 'No high-value exception left to probe.' : 'Enable exception questions when ready.'}</div>`}
-    <div class="agent-foot">
-      <div class="btn-row">
-        <button type="button" class="btn small ghost" data-act="tick">Run agent now (manual)</button>
-        <button type="button" class="link" data-go="book">Full agent log →</button>
-      </div>
-      <span class="fine">${lr ? `Last: ${E(fmt(lr.at))} (${E(SRC[lr.source] || lr.source)})` : 'Scheduled wakes run via Fly Sprite cron'}</span>
-    </div>
-  </section>`;
-}
+let pd = null, justDragged = 0;
+document.addEventListener('pointerdown', e => { const s = e.target.closest('.spool'), p = e.target.closest('.pull'); if (s && scene.n === 'square' && s.dataset.a !== 'ASK' && !busy && !scene.done) { const r = s.querySelector('canvas').getBoundingClientRect(); pd = { k: 'spool', a: s.dataset.a, x: r.x + r.width / 2, y: r.y + r.height / 2, sx: e.clientX, sy: e.clientY }; } else if (p && !p.disabled) { pd = { k: 'pull', p, r: p.getBoundingClientRect(), sx: e.clientX, v: 0 }; } });
+addEventListener('pointermove', e => { if (!pd) return; if (pd.k === 'spool') { if (!pd.on && Math.hypot(e.clientX - pd.sx, e.clientY - pd.sy) < 9) return; pd.on = true; Cloth.thread({ x0: pd.x, y0: pd.y, x: e.clientX, y: e.clientY, col: Cloth.colour(pd.a) }); const on = over(e); if (on !== pd.over) { pd.over = on; Cloth.update(scene.i, { hot: on }); if (on) Snd.pluck(NOTE[pd.a], .05); } } else { pd.v = Math.max(0, Math.min(1, (e.clientX - pd.sx) / (pd.r.width - 70))); if (pd.v > .03) pd.on = true; pd.p.style.setProperty('--p', pd.v); } });
+addEventListener('pointerup', e => { if (!pd) return; const d = pd; pd = null; if (!d.on) return; justDragged = performance.now(); if (d.k === 'spool') { Cloth.update(scene.i, { hot: false }); over(e) ? S.answer(d.a, { x: d.x, y: d.y, t: 1.1 }) : Cloth.thread(null); } else d.v > .82 ? approve() : d.p.style.setProperty('--p', 0); });
+addEventListener('pointercancel', () => { if (pd?.k === 'spool') Cloth.thread(null); pd?.p?.style.setProperty('--p', 0); pd = null; });
+function over(e) { const g = Cloth.geo(), c = g.cells.find(c => c.i === scene.i); if (!c) return false; const x = (e.clientX - g.ox) / g.s + g.cam.x, y = (e.clientY - g.oy) / g.s + g.cam.y; return x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h; }
 
-function applyCoverageWidths() {
-  // Set widths via CSSOM (not inline HTML style attribute) so CSP style-src 'self' stays clean.
-  document.querySelectorAll('.coverage-seg[data-pct]').forEach(el => {
-    const pct = Number(el.dataset.pct) || 0;
-    el.setAttribute('aria-hidden', 'true');
-    el.style.width = Math.max(2, Math.min(100, pct)) + '%';
-  });
-}
-
-/* ---------- Core Practice Cards ---------- */
-function caseCard() {
-  if (last) {
-    const a = last.attempt, ok = a.status === 'SUPPORTED';
-    return `<section class="card feedback ${ok ? 'ok' : 'no'}" tabindex="-1">
-      <div class="badge">${ok ? `✓ Matches ${E(persona())}’s notebook` : 'Not quite — the notebook says something else'}</div>
-      ${picture(a.context, 'small')}
-      <p><b>${E(label(a.expected))}.</b><br><span class="muted">${E(facts(a.context).join('. '))}. Page ${a.version} · ${E(provenance(state.versions[a.version - 1] || active()))}.</span></p>
-      ${offer() ? `<div class="teaser"><span class="bell" aria-hidden="true">📞</span><div><b>${E(personaTitle())} left a voice note</b> about ${nounPlural()} like this.<br><span class="muted">The notebook only changes when approved.</span></div><button type="button" class="btn" data-act="open-desk">Listen &amp; review</button></div>` : ''}
-      <div class="btn-row"><button type="button" class="btn ${offer() ? 'ghost' : ''}" data-act="next">Next ${nounSingle()} →</button></div>
-    </section>`;
-  }
-  const m = pending();
-  if (!m) {
-    return `<section class="card"><h2>No ${nounSingle()} waiting</h2><p class="muted">Run the agent or open the next ${nounSingle()} right now.</p><button type="button" class="btn" data-act="next">Get a ${nounSingle()}</button></section>`;
-  }
-  return `<section class="card case">
-    <div class="row">
-      <div class="kick">${E(purposeLabel(m.purpose))}${m.bridge ? ` <span class="tag moved">changed by page ${active().version}</span>` : ''}</div>
-      <span class="tag">Page ${active().version}</span>
-    </div>
-    <div class="case-body">
-      ${picture(m.context)}
-      <div>
-        <h2>${isRice() ? 'Your turn at the stove.' : 'Your turn.'}</h2>
-        <ul class="facts">${facts(m.context).map(f => `<li>${E(f)}</li>`).join('')}</ul>
-      </div>
-    </div>
-    <p class="ask">What would ${E(persona())} do?</p>
-    <div class="choices">
-      ${['FOLD', 'SCORE', 'REVERSE'].map(a => `<button type="button" class="choice" data-answer="${a}">${E(state.actions[a])}</button>`).join('')}
-      <button type="button" class="choice unsure" data-answer="ASK">I’m not sure — I’d ask ${E(persona())}</button>
-    </div>
-  </section>`;
-}
-
-function offer() { return Boolean(state.domain.exception && active().version === 1 && state.attempts.some(a => !a.seed)); }
-
-function changedBanner() {
-  const v = active().version;
-  if (v < 2 || state.attempts.some(a => !a.seed && a.version === v)) return '';
-  const n = cells().filter(changed).length, total = cells().length;
-  const old = state.attempts.filter(a => a.status === 'REVIEW_REQUIRED').length;
-  const ok = state.attempts.filter(a => a.status === 'SUPPORTED').length;
-  const smp = state.attempts.filter(a => a.seed).length;
-  return `<section class="card reveal">
-    <div class="flip">Page ${v} approved</div>
-    <h2><span class="big">${n}</span> of ${total} ${nounPlural()} now work differently.</h2>
-    <p>${E(personaTitle())} turned the page. The other ${total - n} stay untouched — including ${ok} earlier decision${ok === 1 ? '' : 's'} that still stand${ok === 1 ? 's' : ''}. <b>${old}</b> need${old === 1 ? 's' : ''} another look because the answer changed.${smp ? ` (${smp} of ${state.attempts.length} are labelled sample history.)` : ''}</p>
-    <p class="muted">Next up: two unseen ${nounPlural()} side by side — one this page touches, and its closest neighbour it leaves alone.</p>
-  </section>`;
-}
-
-function twoPots() {
-  const t = state.transfer; if (!t) return '';
-  const nm = { SUPPORTED: 'right', NEEDS_PRACTICE: 'try again', NOT_TRIED: 'not yet' };
-  const done = t.supported === t.cases.length;
-  return `<section class="card twopots">
-    <div class="row"><h2>${isRice() ? 'Two pots, one page' : 'Contrast pair'}</h2><span class="tag ${done ? 'ok' : ''}">${t.supported}/2</span></div>
-    <div class="pair">${t.cases.map(c => `<div class="slot ${c.status === 'SUPPORTED' ? 'right' : ''}">${picture(c.context, 'small')}<b>${c.role === 'CHANGED' ? 'Page touches this' : 'Page leaves this alone'}</b><span>${nm[c.status]}</span></div>`).join('')}</div>
-    <p class="muted">${done ? 'You carried both the new exception and the old habit across the exact boundary.' : 'Only one condition separates these two — proving you learned the boundary, not just the label.'}</p>
-  </section>`;
-}
-
-function notebookCard() {
-  const v = state.versions, r = active(), pages = v.length > 3 ? v.slice(-3) : v;
-  const which = r.version === 1 ? 'v1' : null;
-  const txt = state.versions.filter(x => !x.revoked).map(x => x.source.text).join(' ');
-  return `<section class="card notebook" aria-label="Approved notebook">
-    <div class="row">
-      <h2 class="kick">${E(personaTitle())}’s notebook</h2>
-      <div class="voice">
-        <button type="button" class="btn small" data-hear="${which || 'all'}" data-text="${E(txt)}">▶ Hear ${E(persona())}</button>
-        <span class="voice-status" role="status"></span>
-      </div>
-    </div>
-    ${v.length > pages.length ? `<p class="muted">${v.length - pages.length} earlier page${v.length - pages.length > 1 ? 's' : ''} in the <button type="button" class="link" data-go="book">Notebook</button>.</p>` : ''}
-    ${pages.map(p => notePage(p, p === r)).join('')}
-  </section>`;
-}
-
-function probeCard() {
-  const axes = Object.keys(state.axes), done = axes.every(k => probe[k]);
-  return `<section class="card probe">
-    <h2>Try to break it</h2>
-    <p class="muted">Pick a situation ${E(persona())} never covered. Instead of hallucinating, the agent abstains.</p>
-    ${axes.map(k => `<div class="prow"><span>${E(k)}</span>${state.axes[k].concat(['something else']).map(v => `<button type="button" class="chip ${probe[k] === v ? 'on' : ''}" data-probe="${E(k)}" data-v="${E(v)}">${E(v)}</button>`).join('')}</div>`).join('')}
-    ${probeOut ? `<div class="probe-out ${probeOut.ask ? 'ask' : ''}">
-      <b>${probeOut.ask ? `${E(personaTitle())} never said. I won’t guess.` : E(label(probeOut.answer))}</b><br>
-      <span class="muted">${probeOut.ask ? 'The notebook only answers situations it explicitly covers.' : `From page ${active().version}.`}</span>
-      ${probeOut.ask ? `<div class="btn-row"><button type="button" class="btn small" data-act="gap">Leave this for ${E(persona())}</button></div>` : ''}
-    </div>` : done ? '' : '<p class="fine">Choose one option per row.</p>'}
-  </section>`;
-}
-
-function map() {
-  const axes = Object.keys(state.axes), [a, b, c, d] = axes.map(k => state.axes[k]);
-  const att = {}, seed = {};
-  state.attempts.forEach(x => { (x.seed ? seed : att)[key(x.context)] = x; });
-  const cur = active();
-  const cell = ctx => {
-    const k = key(ctx), x = att[k], s = seed[k]; let cls = 'empty', sym = '';
-    if (x) { const ok = x.status === 'SUPPORTED' && x.response === evalRule(cur, ctx); cls = ok ? 'right' : 'look'; sym = ok ? '✓' : '!'; }
-    else if (s) { cls = s.status === 'SUPPORTED' ? 'sample-ok' : 'look sample'; sym = s.status === 'SUPPORTED' ? '·' : '!'; }
-    if (pending() && key(pending().context) === k) cls += ' now';
-    const isMoved = changed(ctx);
-    return `<button type="button" class="cell ${cls} ${isMoved ? 'moved' + (rippleFlash ? ' ripple-pop' : '') : ''} ${mapSel === k ? 'sel' : ''}" data-cell="${k}" aria-label="${E(short(ctx))}${isMoved ? ', changed by latest page' : ''}">${picture(ctx, 'mini')}<i>${sym}</i></button>`;
-  };
-  let rows = '';
-  a.forEach(av => b.forEach(pv => {
-    rows += `<div class="rh">${E(av)} · ${E(pv)}</div>` + c.flatMap(cv => d.map(dv => cell({ [axes[0]]: av, [axes[1]]: pv, [axes[2]]: cv, [axes[3]]: dv }))).join('');
-  }));
-  const colH = c.flatMap(cv => d.map(dv => `<div class="ch">${E(cv)}<br>${E(dv)}</div>`)).join('');
-  const n = cells().filter(changed).length;
-  const sel = mapSel ? cells().find(x => key(x) === mapSel) : null;
-  const detail = sel ? (() => {
-    const x = att[mapSel], s = seed[mapSel], ans = evalRule(cur, sel);
-    return `<div class="detail"><strong>${E(facts(sel).join('. '))}.</strong><br>Notebook says: <b>${E(label(ans))}</b>${changed(sel) ? ` <span class="tag moved">was “${E(label(evalRule(prev(), sel)))}” before page ${cur.version}</span>` : ''}
-      <br><span class="muted">${x ? `Your answer: “${E(label(x.response))}” — ${x.status === 'SUPPORTED' && x.response === ans ? 'matches' : 'needs another look'}.` : s ? `Sample history: “${E(label(s.response))}” (${s.status === 'SUPPORTED' ? 'still stands' : 'needs another look'}).` : 'Not tried yet.'}</span></div>`;
-  })() : '';
-  return `<section class="card mapcard" aria-label="Sixteen ${nounPlural()}">
-    <div class="row"><h2>Sixteen ${nounPlural()}</h2><span class="muted">${n ? `${n} changed by page ${cur.version}` : 'tap any cell'}</span></div>
-    <div class="map"><div></div>${colH}${rows}</div>
-    <p class="legend"><span class="cell-key right"></span>verified <span class="cell-key look"></span>look again <span class="cell-key sample-ok"></span>sample <span class="cell-key moved"></span>changed by page ${cur.version}</p>
-    ${detail}
-  </section>`;
-}
-
-function passOn() {
-  if (!state.attempts.some(a => !a.seed)) return '';
-  const tb = [...state.teachbacks].reverse().slice(0, 3);
-  const st = { SELF_PRACTICE: 'kept for you', AWAITING_CONTRIBUTOR: `waiting for ${persona()}`, APPROVED: 'approved', NEEDS_ADJUSTMENT: 'needs work', REVIEW_REQUIRED: 'page changed — explain again' };
-  return `<section class="card">
-    <h2>Pass it on</h2>
-    <p class="muted">Explain ${E(persona())}’s rule in your own words — like teaching a cousin.</p>
-    <textarea id="teach" maxlength="1000" rows="2" placeholder="${isRice() ? 'Old rice is thirsty, but in a thin pot on a high flame…' : 'In my own words…'}"></textarea>
-    ${micUI('teach')}
-    <div class="btn-row">
-      <button type="button" class="btn ghost small" data-act="teach" data-review="0">Keep for myself</button>
-      <button type="button" class="btn small" data-act="teach" data-review="1">Ask ${E(persona())} to check</button>
-    </div>
-    ${tb.length ? `<ul class="lines">${tb.map(t => `<li><span class="dot ${t.status === 'APPROVED' ? 'on' : ''}"></span><span>“${E(t.text.slice(0, 90))}${t.text.length > 90 ? '…' : ''}”</span> <span class="status-pill ${t.status === 'APPROVED' ? 'ok' : ''}">${E(st[t.status] || t.status)}</span>${t.review_note ? ` <span class="muted">· ${E(t.review_note)}</span>` : ''}</li>`).join('')}</ul>` : ''}
-  </section>`;
-}
-
-function awayCard() {
-  if (!away) return '';
-  const t = { practice_prepared: `prepared your next ${nounSingle()}`, question_queued: `picked one question for ${persona()}`, correction: 'approved a new page', question_answered: 'answered the agent’s question', teachback_review: 'reviewed your explanation' };
-  return `<section class="card away"><div class="row"><h2>Welcome back</h2><button type="button" class="link" data-act="dismiss-away">dismiss</button></div>
-    <p class="muted">Since ${E(fmt(away.since))}, recorded in the log:</p>
-    <ul>${away.items.map(i => `<li>${E(SRC[i.source] || VIA[i.source] || i.source)} ${E(t[i.kind] || i.kind)} <small>${E(fmt(i.at))}</small></li>`).join('')}</ul></section>`;
-}
-
-function cook() {
-  const intro = active().version === 1 && !state.attempts.some(a => !a.seed) && !last;
-  const hero = intro
-    ? `<section class="hero">
-        <p class="eyebrow">${isRice() ? 'A fictional recipe, a real problem' : E(state.domain.title)}</p>
-        <h1>${E(personaTitle())} won’t always be there to ask.</h1>
-        <p class="lede">${isRice() ? 'Every family recipe hides an “it depends.” Try hers — and watch the notebook learn what she approves.' : 'Conditional know-how stays fragile in one head. Practise it — and watch the notebook track every approved change.'}</p>
-      </section>`
-    : `<div class="crumb-row"><span class="crumb">${E(state.domain.title)} · page ${active().version}</span><button type="button" class="link" data-go="book">View notebook</button></div>`;
-  return `${awayCard()}${hero}${changedBanner()}${caseCard()}${twoPots()}${agentStrip()}${notebookCard()}${map()}${probeCard()}${passOn()}`;
-}
-
-/* ---------- Notebook View ---------- */
-function bookView() {
-  const v = state.versions, cur = active(), pv = prev(), ch = pv ? cells().filter(changed) : [];
-  const log = [];
-  state.receipts.forEach(r => log.push({ at: r.at, t: r.kind === 'practice_prepared' ? `Prepared next ${nounSingle()}` : `Picked one question for ${persona()}`, by: SRC[r.source] || r.source, real: r.source === 'cron_exec' }));
-  state.events.forEach(e => {
-    const by = VIA[e.via] || '';
-    const t = { correction: `Page ${e.version} approved (${e.changed} ${nounPlural()} changed)`, question_answered: 'Question answered', teachback_review: 'Explanation reviewed', gap_flagged: 'Unsupported situation queued for review' }[e.kind];
-    if (t) log.push({ at: e.at, t, by });
-  });
-  log.sort((a, b) => b.at - a.at);
-  const hist = state.attempts.slice().reverse();
-  return `<section class="hero small"><p class="eyebrow">Approved record</p><h1>${E(personaTitle())}’s notebook</h1></section>
-    <section class="card">${v.map(r => `<div class="pagewrap">${notePage(r, r === cur)}${r.source.media ? `<audio controls src="/api/clip/${E(r.source.media)}"></audio>` : ''}</div>`).join('')}</section>
-    ${pv ? `<section class="card"><h2>What page ${cur.version} changed</h2><p class="muted">${ch.length} of ${cells().length} ${nounPlural()}. The other ${cells().length - ch.length} keep their earlier answer and evidence.</p>
-      <table class="diff"><thead><tr><th>Situation</th><th>Before</th><th>Now</th></tr></thead><tbody>${ch.map(c => `<tr><td>${E(short(c))}</td><td>${E(label(evalRule(pv, c)))}</td><td><b>${E(label(evalRule(cur, c)))}</b></td></tr>`).join('')}</tbody></table></section>` : ''}
-    <section class="card"><h2>Your history</h2>${hist.length ? `<ul class="hist">${hist.map(a => `<li><span class="dot ${a.status === 'SUPPORTED' ? 'on' : 'amber'}"></span><div><b>${E(short(a.context))}</b> <span class="muted">${a.seed ? '· sample history' : ''} · page ${a.version}</span><br>${E(label(a.response))} — ${a.status === 'SUPPORTED' ? 'still stands' : 'needs another look'}</div></li>`).join('')}</ul>` : '<p class="muted">No attempts yet.</p>'}</section>
-    <section class="card"><h2>Agent log</h2><p class="muted">Only real recorded actions, strictly separating scheduled Sprite wakes from manual runs.</p>${log.length ? `<ul class="lines">${log.slice(0, 16).map(l => `<li><span class="dot ${l.real ? 'on' : ''}"></span><span>${E(l.t)}</span> <small>${E(l.by)} · ${E(fmt(l.at))}</small></li>`).join('')}</ul>` : '<p class="muted">No logged runs yet.</p>'}</section>
-    <section class="card cardprint" id="recipe-card"><h2>${E(state.domain.title)}</h2><p class="hand">${E(v.map(r => r.source.text).join(' '))}</p>
-      <p class="muted">Version ${cur.version} · ${v.length} page${v.length > 1 ? 's' : ''} · ${E(provenance(cur))}</p><button type="button" class="btn small ghost noprint" data-act="print">Print this card</button></section>
-    <details class="card tech"><summary>Technical details</summary>
-      <p class="fine">Current rule hash (SHA-256): <code>${E(cur.hash)}</code>. Question policy: ${E(state.questions.length ? state.questions[state.questions.length - 1].policy : 'not run yet')} — “effort” is a synthetic cost weight, not measured minutes. State schema: 5.</p>
-      <button type="button" class="btn small ghost" data-act="export">Download session JSON</button>
-    </details>`;
-}
-
-/* ---------- Owner's Desk (with Live Rule Ripple Preview) ---------- */
-function deskCount() {
-  if (!state) return 0;
-  return state.questions.filter(q => q.status === 'PENDING').length + state.teachbacks.filter(t => t.status === 'AWAITING_CONTRIBUTOR').length + (state.gaps || []).length + (offer() ? 1 : 0);
-}
-function deskHTML() {
-  const ex = state.domain.exception, cur = active(), q = state.questions.find(x => x.status === 'PENDING');
-  const fix = ex && cur.version === 1;
-  const init = fix ? ex.when : {}, ans0 = fix ? ex.answer : 'REVERSE', note0 = fix ? ex.note : '';
-  const axes = Object.keys(state.axes);
-  const tbs = state.teachbacks.filter(t => t.status === 'AWAITING_CONTRIBUTOR');
-  return `${TOKEN ? `<p class="lede">You’re the owner of this knowledge. Nothing changes unless you approve it here.</p>`
-    : `<div class="demo-banner"><b>Stepping in as ${E(persona())}</b> (demo role-play). In real life ${E(persona())} uses a private phone link asynchronously: <button type="button" class="link" data-act="desk-link">get private link</button>.<div id="link-out" class="link-out" hidden></div></div>`}
-    <section class="deskcard">
-      <h3>${fix ? `${E(personaTitle())}’s voice note` : 'Add a conditional exception'}</h3>
-      ${fix && isRice() ? `<div class="voice"><button type="button" class="btn small" data-hear="note" data-text="${E(ex.note)}">▶ Hear the note</button><span class="voice-status" role="status"></span></div><p class="fine">Prepared fictional note — synthesized when live, never a real family recording.</p>` : ''}
-      <label class="lbl" for="c-note">Rule explanation</label>
-      <textarea id="c-note" maxlength="1000" rows="3">${E(note0)}</textarea>${micUI('c-note')}
-      <div class="lbl">When should the rule change?</div>
-      <div class="when"><span>When</span>
-        ${axes.map((k, i) => `<select id="c-ax-${i}" aria-label="${E(k)}"><option value="">any ${E(k)}</option>${state.axes[k].map(v => `<option value="${E(v)}" ${init[k] === v ? 'selected' : ''}>${E(v)}</option>`).join('')}</select>`).join('')}
-        <span>→</span>
-        <select id="c-ans" aria-label="Then do">${['FOLD', 'SCORE', 'REVERSE'].map(a => `<option value="${a}" ${a === ans0 ? 'selected' : ''}>${E(state.actions[a])}</option>`).join('')}</select>
-      </div>
-      <div class="ripple-box" aria-live="polite">
-        <p id="c-preview" class="preview"></p>
-        <div id="c-ripple" class="ripple-grid" aria-hidden="true"></div>
-        <p id="c-ripple-sub" class="fine"></p>
-      </div>
-      <p class="fine">You choose the meaning; no AI guesses a rule from free text.</p>
-      <button type="button" class="btn big" id="c-approve" data-act="approve">Approve — turn the page</button>
-    </section>
-    ${q ? `<section class="deskcard"><h3>Agent’s prioritized question</h3><p class="ask2">${E(state.domain.question)}</p>
-      <div class="kitchen">${facts(q.context).map(f => `<span>${E(f)}</span>`).join('')}</div>
-      <p class="fine">${q.candidates} possible exceptions remain; this answer eliminates the most for the lowest effort. Never activates a rule by itself.</p>
-      <div class="btn-row">
-        <button type="button" class="btn small" data-q="${q.id}" data-a="YES">Yes — different</button>
-        <button type="button" class="btn small ghost" data-q="${q.id}" data-a="NO">No — the usual</button>
-        <button type="button" class="btn small ghost" data-q="${q.id}" data-a="UNKNOWN">Not sure</button>
-      </div></section>` : ''}
-    ${tbs.length ? `<section class="deskcard"><h3>Explanations to check</h3>${tbs.map(t => `<div class="tb"><p class="hand">“${E(t.text)}”</p><input id="rn-${t.id}" maxlength="200" placeholder="Short note (optional)"><div class="btn-row"><button type="button" class="btn small" data-rv="${t.id}" data-d="APPROVED">Approve</button><button type="button" class="btn small ghost" data-rv="${t.id}" data-d="NEEDS_ADJUSTMENT">Needs tweak</button></div></div>`).join('')}</section>` : ''}
-    ${(state.gaps || []).length ? `<section class="deskcard"><h3>Uncovered ${nounPlural()}</h3><ul class="lines">${state.gaps.map(g => `<li><span class="dot amber"></span>${E(Object.entries(g.context).map(([k, v]) => v === 'other' ? `${k}: ?` : v).join(' · '))}</li>`).join('')}</ul><p class="fine">The agent refused to guess. Add an exception above if you want to cover these.</p></section>` : ''}
-    <section class="deskcard danger"><h3>Withdraw</h3><p class="fine">Stops practice and removes local recordings. External copies cannot be recalled.</p><button type="button" class="btn small ghost" data-act="withdraw">Withdraw this knowledge</button></section>`;
-}
-
-function previewCorrection() {
-  const p = $('#c-preview'), grid = $('#c-ripple'), sub = $('#c-ripple-sub'), b = $('#c-approve');
-  if (!p) return;
-  const cond = {};
-  Object.keys(state.axes).forEach((k, i) => { const v = $('#c-ax-' + i)?.value; if (v) cond[k] = v; });
-  const ans = $('#c-ans')?.value;
-  const all = cells();
-  const hasCond = Object.keys(cond).length > 0;
-  const hitSet = all.map(c => hasCond && Object.entries(cond).every(([k, v]) => c[k] === v) && evalRule(active(), c) !== ans);
-  const n = hitSet.filter(Boolean).length;
-  const kept = all.length - n;
-  const invalidOld = hasCond ? state.attempts.filter(a => a.status === 'SUPPORTED' && Object.entries(cond).every(([k, v]) => a.context[k] === v) && a.expected !== ans).length : 0;
-  const validOld = state.attempts.filter(a => a.status === 'SUPPORTED').length - invalidOld;
-
-  p.textContent = hasCond
-    ? (n ? `Live impact: ${n} of ${all.length} ${nounPlural()} shift — ${kept} stay untouched.` : 'That matches no rule change yet.')
-    : 'Pick at least one condition above to preview the ripple.';
-  if (grid) {
-    grid.innerHTML = hitSet.map(hit => `<div class="rg-dot ${hit ? 'hit' : hasCond ? 'kept' : ''}"></div>`).join('');
-  }
-  if (sub) {
-    sub.textContent = hasCond && n
-      ? `${invalidOld} earlier decision${invalidOld === 1 ? '' : 's'} would need another look · ${validOld} still stand${validOld === 1 ? 's' : ''}.`
-      : '';
-  }
-  if (b) {
-    const okNote = Boolean($('#c-note')?.value.trim());
-    b.disabled = !n || !okNote;
-    b.textContent = b.disabled ? (!hasCond ? 'Select a condition first' : !n ? 'Change must affect ≥1 case' : 'Add a short explanation') : `Approve — turn to Page ${active().version + 1}`;
-  }
-}
-
-/* ---------- Sheets & Reusability ---------- */
-function openSheet(kind) {
-  sheet = kind; const el = $('#sheet');
-  if (kind === 'desk') el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">${E(deskTitle())}</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">${deskHTML()}</div>`;
-  else el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">More</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">${moreHTML()}</div>`;
-  sheetOpener = document.activeElement; el.hidden = false; $('#sheet-back').hidden = false;
-  document.body.classList.add('locked'); $('#main').inert = true; document.querySelector('.top').inert = true;
-  el.querySelector('.x').focus(); previewCorrection();
-}
-function closeSheet() {
-  const was = sheet; sheet = null; $('#sheet').hidden = true; $('#sheet-back').hidden = true;
-  document.body.classList.remove('locked'); $('#main').inert = false; document.querySelector('.top').inert = false;
-  stopAudio(); if (was) (sheetOpener?.isConnected ? sheetOpener : $(was === 'desk' ? '#desk-btn' : '#more-btn')).focus();
-}
-function moreHTML() {
-  return `<section class="deskcard"><h3>Switch routine (proves reusability)</h3>
-    <p class="fine">The exact same versioned engine, ripple preview, and abstention rules run any 4-condition routine.</p>
-    <div class="preset-list">
-      <div class="preset-item"><div><strong>Nana Rose’s Sunday rice</strong><span class="fine">Kitchen heat &amp; pot thickness</span></div><button type="button" class="btn small ghost" data-tpl="rice">Open</button></div>
-      <div class="preset-item"><div><strong>Welcome someone home</strong><span class="fine">Auntie Mae’s hospitality rule</span></div><button type="button" class="btn small ghost" data-tpl="welcome">Open</button></div>
-      <div class="preset-item"><div><strong>Author your own routine</strong><span class="fine">4 conditions, 3 actions, zero seed history</span></div><button type="button" class="btn small" data-act="custom">Create</button></div>
-    </div></section>
-    <section class="deskcard"><h3>What’s real vs. fictional</h3><ul class="plain">
-      <li><b>Fictional:</b> ${E(personaTitle())}, the example rule, seeded sample history, and prepared voice note.</li>
-      <li><b>Real code:</b> server-enforced desk authority, versioned rule hashes, live ripple diff, contrast pairing, abstention, and honest agent receipts.</li>
-      <li><b>Voice:</b> Deepgram Aura-2 / Nova-3 through Fly Sprite connector; falls back cleanly locally.</li>
-    </ul></section>
-    <section class="deskcard"><h3>Session data</h3><div class="btn-row"><button type="button" class="btn small ghost" data-act="export">Download JSON</button><button type="button" class="btn small ghost" data-act="fresh">Start fresh</button></div></section>`;
-}
-function customHTML() {
-  const f = i => `<div class="cond"><input id="ax-${i}" maxlength="40" placeholder="Condition ${i + 1}"><input id="a-${i}" maxlength="40" placeholder="value A"><input id="b-${i}" maxlength="40" placeholder="value B"></div>`;
-  return `<div class="sheet-head"><h2 id="sheet-title">Your own routine</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">
-    <label class="lbl" for="t">Name</label><input id="t" maxlength="100" placeholder="Grandpa’s tea">
-    <div class="lbl">Four conditions, two values each</div>${[0, 1, 2, 3].map(f).join('')}
-    <div class="lbl">Three actions (3rd reserved for a later exception)</div>
-    ${[0, 1, 2].map(i => `<input id="act-${i}" maxlength="150" placeholder="Action ${i + 1}">`).join('')}
-    <label class="lbl" for="src">Your starting instruction</label><textarea id="src" maxlength="1000" rows="3"></textarea>${micUI('src')}
-    <p class="fine">Fictional or non-sensitive practices only. Creating it approves Page 1.</p>
-    <button type="button" class="btn big" data-act="create">Create and start</button></div>`;
-}
-
-/* ---------- Render ---------- */
-function render() {
-  if (!state) return;
-  const dl = $('#desk-label'); if (dl) dl.textContent = deskTitle();
-  const b = $('#desk-count'), n = deskCount(); b.textContent = n; b.hidden = !n;
-  document.querySelectorAll('.tab').forEach(t => { const on = t.dataset.go === tab; t.classList.toggle('active', on); t.setAttribute('aria-current', on ? 'page' : 'false'); });
-  if (TOKEN) {
-    document.body.classList.add('desk-mode');
-    $('#main').innerHTML = `<section class="hero small"><p class="eyebrow">Private page</p><h1>${E(personaTitle())}, this is yours.</h1></section><section class="card notebook">${state.versions.map(r => notePage(r, r === active())).join('')}</section><section class="card desk-inline">${state.revoked ? '<p>This recipe was withdrawn.</p>' : deskHTML()}</section>`;
-    previewCorrection(); return;
-  }
-  if (state.revoked) {
-    $('#main').innerHTML = `<section class="hero"><p class="eyebrow">Withdrawn</p><h1>This knowledge was taken back.</h1><p class="lede">Practice is stopped and local recordings were removed.</p><button type="button" class="btn" data-act="fresh">Start a fresh routine</button></section>`;
-    return;
-  }
-  const scroll = window.scrollY;
-  $('#main').innerHTML = tab === 'book' ? bookView() : cook();
-  applyCoverageWidths();
-  if (rippleFlash) { setTimeout(() => { rippleFlash = false; }, 700); }
-  window.scrollTo(0, scroll);
-  if (sheet === 'desk') {
-    const el = $('.sheet-body');
-    if (el && !document.activeElement?.closest('#sheet')) el.innerHTML = deskHTML();
-    previewCorrection();
-  }
-}
-function go(t) { tab = t; closeSheet(); history.replaceState(null, '', '#' + t); render(); window.scrollTo(0, 0); }
-
-/* ---------- Events ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target;
-  const g = t.closest('[data-go]'); if (g) { e.preventDefault(); return go(g.dataset.go); }
-  const tpl = t.closest('[data-tpl]');
-  if (tpl) {
-    const x = await post('create_skill', { template: tpl.dataset.tpl, approved: true });
-    if (x) { last = null; probe = {}; probeOut = null; mapSel = null; closeSheet(); go('cook'); toast('Switched routine — same engine.'); }
-    return;
-  }
-  const ch = t.closest('.choice');
-  if (ch) {
-    const m = pending(); if (!m) return;
-    const x = await post('attempt', { mission: m.id, response: ch.dataset.answer, why: '' });
-    if (x) { last = { attempt: x }; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); const f = $('.feedback'); if (f) f.focus({ preventScroll: true }); }
-    return;
-  }
-  const cl = t.closest('[data-cell]'); if (cl) { mapSel = mapSel === cl.dataset.cell ? null : cl.dataset.cell; return render(); }
-  const pr = t.closest('[data-probe]');
-  if (pr) {
-    probe[pr.dataset.probe] = pr.dataset.v; probeOut = null;
-    if (Object.keys(state.axes).every(k => probe[k])) {
-      const ctx = Object.fromEntries(Object.keys(state.axes).map(k => [k, probe[k]]));
-      const r = await post('boundary', { context: ctx });
-      if (r) probeOut = { ask: r.result === 'ASK', answer: r.result };
-    }
-    return render();
-  }
-  const hr = t.closest('[data-hear]'); if (hr) { const which = hr.dataset.hear === 'all' ? 'v1' : hr.dataset.hear; return hear(which, hr.dataset.text, hr); }
-  const mic = t.closest('[data-mic]'); if (mic) return record(mic.dataset.mic, mic);
-  const qa = t.closest('[data-q]'); if (qa) { if (await post('answer_question', { question: qa.dataset.q, answer: qa.dataset.a, approved: true }) !== undefined) { toast('Answer saved — agent narrowed candidate patterns.'); render(); openSheet('desk'); } return; }
-  const rv = t.closest('[data-rv]'); if (rv) { if (await post('review', { id: rv.dataset.rv, approved: true, decision: rv.dataset.d, note: $('#rn-' + rv.dataset.rv)?.value || '' }) !== undefined) { render(); openSheet('desk'); } return; }
-  const a = t.closest('[data-act]'); if (!a) { if (t.id === 'sheet-back') closeSheet(); return; }
-  const act = a.dataset.act;
-  if (act === 'close') return closeSheet();
-  if (act === 'open-desk') return openSheet('desk');
-  if (act === 'dismiss-away') { away = null; return render(); }
-  if (act === 'next') { last = null; const x = await post('next'); if (x === null) toast('All bounded cases completed.'); return render(); }
-  if (act === 'tick') { const x = await post('manual_tick'); if (x) { toast(x.queued ? 'Agent ran — logged as manual.' : 'Nothing new to prepare right now.'); render(); } return; }
-  if (act === 'gap') {
-    const ctx = Object.fromEntries(Object.keys(state.axes).map(k => [k, state.axes[k].includes(probe[k]) ? probe[k] : 'other']));
-    if (await post('flag_gap', { context: ctx })) { toast(`Left for ${persona()}. Agent won’t guess.`); render(); }
-    return;
-  }
-  if (act === 'teach') {
-    const text = $('#teach').value; if (!text.trim()) return toast('Write a sentence first.');
-    if (await post('teachback', { text, clip: audioId, request_review: a.dataset.review === '1' })) { audioId = null; toast(a.dataset.review === '1' ? `Sent to ${persona()}.` : 'Saved.'); render(); }
-    return;
-  }
-  if (act === 'approve') {
-    const condition = {}; Object.keys(state.axes).forEach((k, i) => { const v = $('#c-ax-' + i).value; if (v) condition[k] = v; });
-    const x = await post('correct', { condition, answer: $('#c-ans').value, note: $('#c-note').value, approved: true, version: active().version, clip: audioId });
-    if (x) { audioId = null; last = null; mapSel = null; rippleFlash = true; if (!TOKEN) { closeSheet(); tab = 'cook'; history.replaceState(null, '', '#cook'); } toast('Page turned — only affected situations changed.'); render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
-    return;
-  }
-  if (act === 'desk-link') {
-    const x = await post('desk_link');
-    if (x?.token) { const url = `${location.origin}/nana/${x.token}`, o = $('#link-out'); o.hidden = false; o.innerHTML = `<input readonly value="${E(url)}" aria-label="Private link"><span class="fine">Keep private; anyone with this link can approve changes.</span>`; o.querySelector('input').select(); }
-    return;
-  }
-  if (act === 'withdraw') { if (confirm('Withdraw this knowledge? Practice stops and recordings are deleted.')) { if (await post('revoke', { confirmed: true })) { closeSheet(); render(); } } return; }
-  if (act === 'export') { const u = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = 'home-tongue-notebook.json'; l.click(); URL.revokeObjectURL(u); return; }
-  if (act === 'print') return window.print();
-  if (act === 'fresh') { if (!confirm('Start a fresh fictional session?')) return; const x = await post('create_skill', { template: 'rice', approved: true }); if (x) { last = null; probe = {}; probeOut = null; mapSel = null; closeSheet(); go('cook'); } return; }
-  if (act === 'custom') { $('#sheet').innerHTML = customHTML(); return; }
-  if (act === 'create') {
-    const x = await post('create_skill', { template: 'custom', approved: true, title: $('#t').value, axes: [0, 1, 2, 3].map(i => ({ name: $('#ax-' + i).value, a: $('#a-' + i).value, b: $('#b-' + i).value })), actions: [0, 1, 2].map(i => $('#act-' + i).value), source: $('#src').value, clip: audioId });
-    if (x) { last = null; probe = {}; probeOut = null; mapSel = null; audioId = null; closeSheet(); go('cook'); }
-    return;
-  }
+  const b = e.target.closest('button'); if (!b || performance.now() - justDragged < 60) return; const d = b.dataset;
+  if (b.id === 'snd') { Snd.on = !Snd.on; localStorage.setItem('ht-sound', Snd.on ? 'on' : 'off'); b.setAttribute('aria-pressed', Snd.on); if (Snd.on) Snd.pluck(220); return; }
+  if (busy || scene.step === 'ripple' || scene.moving) return;
+  if (d.go) { const was = scene.n; Cloth.setFolds([]); if (Cloth.isBack()) { await turn(false); if (d.go === 'back') return TOKEN ? S.nana() : S.home(); } if (d.go === 'nana') return was === 'nana' && !TOKEN ? S.home() : S.nana(); if (d.go === 'home' && TOKEN) return S.nana(); return S[d.go](); }
+  if (d.act) return ACT[d.act]?.();
+  if (b.classList.contains('spool')) { if (scene.n === 'square') { const r = b.querySelector('canvas').getBoundingClientRect(); return S.answer(d.a, { x: r.x + r.width / 2, y: r.y + r.height / 2 }); } scene.ans = d.a; say.querySelectorAll('.spool').forEach(s => s.setAttribute('aria-pressed', s === b)); Snd.pluck(NOTE[d.a]); return; }
+  if (d.fold !== undefined) return toggleFold(+d.fold);
+  if (d.sq !== undefined) { if (scene.n === 'nana') { if (scene.step === 'fold') return stitch(+d.sq); if (scene.step === 'pull') return; const c = contexts()[+d.sq]; toast(facts(c).join('. ') + ': ' + lc(label(evalRule(active(), c)))); return; } return S.peek(+d.sq); }
+  if (d.patch !== undefined) { const g = state.gaps[+d.patch], w = who(); if (scene.n === 'nana') return g.answer ? toast(g.answer.note) : S.nana({ t: 'gap', g }); scene = { n: 'peek' }; speak(`<h2>${g.answer ? 'A patch.' : 'An open question.'}</h2><p>${E(facts(g.context).join('. '))}. And <strong>${E(g.label || 'something the cloth never covered')}</strong>.</p>${g.answer ? `<p class="quote">“${E(g.answer.note)}”</p><p class="small">Approved by ${E(hand(g.answer.via))}, ${when(g.answer.at)}. For this situation only.</p>` : `<p>${cap(w.s)} never said. The agent won’t guess.</p>`}<div class="row">${link('See the cloth', 'home')}</div>`); return; }
+  if (d.hear !== undefined) return hear(d.hear, d.text, b); if (d.mic) return record(d.mic, b);
+  if (d.k) { scene.k = d.k; say.querySelectorAll('[data-k]').forEach(x => x.setAttribute('aria-pressed', x === b)); $('#edge-t').focus(); return; }
+  if (d.q) { const w = who(), before = state.agent.hypotheses.length, r = await post('answer_question', { question: scene.it.q.id, answer: d.q, approved: true }); if (!r) return; Snd.knock(.15); const n = state.agent.hypotheses.length, dr = state.agent.draft; scene = { n: 'nana' }; paint('nana', { ticks: true }); speak(`<h2>${n < before ? `${before} ticks, now ${n}.` : 'That’s fine.'}</h2><p>${dr ? `Only one place left: <strong>${E(facts(dr.when).join(', ').toLowerCase())}</strong>. The agent can point at it. It can’t say what ${w.s}${w.d} do there.` : n < before ? `The cloth hasn’t changed. The agent just knows better what to ask next.` : 'The agent will stop asking until you invite it.'}</p><div class="row">${dr ? go('Sew what happens there', 'free', 'red') : n > 1 && d.q !== 'UNKNOWN' ? go('Ask me another', 'askme') : ''}${inbox().length ? go('Next', 'nana') : ''}${TOKEN ? '' : link('Back to your side', 'homeward')}</div>`); place(); return; }
+  if (d.rev) { const r = await post('review', { id: scene.it.x.id, decision: d.rev, approved: true }); if (r) { toast(d.rev === 'APPROVED' ? 'They’ll see that you agreed.' : 'They’ll see it needs another try.'); S.nana(); } return; }
+  if (d.knot !== undefined) { const n = +d.knot, V = state.versions; paint(TOKEN ? 'nana' : 'learner', { only: contexts().map((c, i) => knotOf(c) === V[n] ? i : -1).filter(i => i >= 0) }); contexts().forEach((c, i) => Cloth.update(i, { know: evalRule(active(), c) })); return; }
+  if (d.open !== undefined) { const r = await post('open_cloth', { index: +d.open }); if (r) { intro = true; await load(); away = null; S.home(); } }
 });
-
-document.addEventListener('input', e => { if (e.target.closest('#sheet, .desk-inline')) previewCorrection(); });
-document.addEventListener('change', e => { if (e.target.closest('#sheet, .desk-inline')) previewCorrection(); });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && sheet) closeSheet();
-  if (e.key === 'Tab' && sheet) {
-    const f = [...$('#sheet').querySelectorAll('button,input,select,textarea,a[href]')].filter(x => !x.disabled && x.offsetParent);
-    if (!f.length) return;
-    const a = f[0], z = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
-    else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
-  }
+  if (e.key === 'Escape') { if (scene.step === 'ripple' || scene.moving || busy) return; if (Cloth.isBack()) return void turn(false).then(() => TOKEN ? S.nana() : S.home()); if (scene.n !== 'home' && scene.n !== 'nana') return TOKEN ? S.nana() : S.home(); if (scene.step) return ACT['nana-out'](); }
+  const q = e.target.dataset?.sq; if (q === undefined || !/^Arrow/.test(e.key)) return; e.preventDefault(); const p = Cloth.rc(+q), R = Cloth.geo().vis, dr = { ArrowUp: -1, ArrowDown: 1 }[e.key] || 0, dc = { ArrowLeft: -1, ArrowRight: 1 }[e.key] || 0, r = p.r + dr, c = p.c + dc; if (!R.r.includes(r) || !R.c.includes(c)) return; const n = Cloth.at(r, c); focusSq = n; hits.querySelectorAll('.sq[data-sq]').forEach(b => b.tabIndex = +b.dataset.sq === n ? 0 : -1); hits.querySelector(`[data-sq="${n}"]`)?.focus();
 });
-$('#desk-btn').addEventListener('click', () => openSheet('desk'));
-$('#more-btn').addEventListener('click', () => openSheet('more'));
-window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if ((h === 'cook' || h === 'book') && h !== tab) go(h); });
-if (location.hash === '#book') tab = 'book';
-load().catch(e => { $('#main').innerHTML = `<p class="loading">Couldn’t open the notebook. ${E(e.message)}</p>`; });
+const refit = () => { Cloth.plaster($('#plaster')); layout(); look(scene.n === 'square' || scene.n === 'after' ? { cell: scene.i } : scene.step === 'fold' ? 'packet' : Cloth.isBack() ? 'back' : 'all', 0); };
+let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(refit, 120); });
+(async () => {
+  Cloth.init($('#cloth'), $('#fx'), { moved: place }); Cloth.plaster($('#plaster')); Cloth.light($('#light')); $('#snd').setAttribute('aria-pressed', Snd.on);
+  try { await load(); document.body.dataset.scene = 'home'; layout(); document.title = 'Home Tongue: ' + state.domain.title; TOKEN ? await S.nana() : await S.home({ first: true, fast: true }); } catch (e) { say.innerHTML = `<h2>The cloth wouldn’t open.</h2><p>${E(e.message)}</p>`; }
+})();

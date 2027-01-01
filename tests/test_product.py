@@ -105,6 +105,33 @@ class CoreTests(unittest.TestCase):
   core.event(s,'correction',version=2,changed=1,via='demo');self.assertFalse(any(x['kind']=='correction' for x in core.away(s,since)))
   core.event(s,'correction',version=3,changed=1,via='linked_desk');self.assertTrue(any(x['kind']=='correction' and x['source']=='linked_desk' for x in core.away(s,since)))
 
+class AgentTests(unittest.TestCase):
+ """The chalk: what the agent shows must be the same thing it computes, and none of it may become an answer."""
+ def test_hypothesis_rules_match_the_solver(self):
+  s=core.initial(domain.RICE);self.assertEqual(len(core.hypothesis_rules(s)),24);self.assertEqual(len(core.hypotheses(domain.RICE)),24)
+  for a in ('NO','YES','NO'):
+   core.request_question(s);s['due']=0;core.tick(s,'manual_ui');q=next((q for q in s['questions'] if q['status']=='PENDING'),None)
+   if not q:break
+   core.respond(s,q['id'],a,True);self.assertEqual(len(core.hypothesis_rules(s)),core.public(s)['hypothesis_count'])
+ def test_draft_points_at_a_place_but_never_an_answer(self):
+  s=core.initial(domain.RICE);target={'pot':'thin','flame':'high'};self.assertIsNone(core.draft(s));h=s['versions'][-1]['hash']
+  for _ in range(16):
+   core.request_question(s);s['due']=0;core.tick(s,'manual_ui');q=next((q for q in s['questions'] if q['status']=='PENDING'),None)
+   if not q:break
+   core.respond(s,q['id'],'YES' if all(q['context'][k]==v for k,v in target.items()) else 'NO',True)
+  d=core.draft(s);self.assertEqual(d['when'],target);self.assertEqual(d['status'],'PROPOSED');self.assertNotIn('answer',d);self.assertEqual(s['versions'][-1]['hash'],h);self.assertEqual(len(s['versions']),1)
+ def test_upcoming_is_a_preview_and_matches_what_then_happens(self):
+  s=core.initial(domain.RICE);before=core.canonical(s);u=core.upcoming(s);self.assertEqual(core.canonical(s),before);self.assertEqual(len(u),2)
+  m=s['missions'][-1];core.attempt(s,m['id'],core.evaluate(core.active(s),m['context']),'');self.assertEqual(core.mission(s)['context'],core.upcoming(json.loads(before))[0]['context'])
+ def test_one_run_is_counted_once_even_when_it_does_two_things(self):
+  s=core.initial(domain.RICE);m=s['missions'][0];core.attempt(s,m['id'],'FOLD','');core.tick(s,'manual_ui');self.assertEqual(len(s['receipts']),2)
+  b=core.agent_brief(s);self.assertEqual((b['manual_runs'],b['cron_runs']),(1,0))
+  for r in s['receipts']:r.pop('run') # receipts stored before R11 have no run id
+  self.assertEqual(core.agent_brief(s)['manual_runs'],2)
+ def test_custom_persona_is_optional(self):
+  p={'title':'Tea','axes':[{'name':'axis '+str(i),'a':'a','b':'b'} for i in range(4)],'actions':['One','Two','Three']}
+  self.assertNotIn('persona',domain.custom(p));self.assertEqual(domain.custom({**p,'persona':'Grandpa'})['persona'],'Grandpa')
+
 class HTTPTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.old=server.DB;server.DB=Path(self.tmp.name)/'db.sqlite';self.http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler);self.thread=threading.Thread(target=self.http.serve_forever,daemon=True);self.thread.start();self.url='http://127.0.0.1:'+str(self.http.server_port);self.client=self.newclient();x=self.get();self.csrf=x['csrf'];self.state=x['state']
@@ -170,7 +197,9 @@ class HTTPTests(unittest.TestCase):
   self.assertEqual(self.post('boundary',desk=None,context={'rice':'old','pot':'induction','flame':'high','batch':'small'})['result']['result'],'ASK')
   self.assertEqual(self.post('boundary',desk=None,context={'rice':'old','pot':'thin','flame':'high','batch':'small'})['result']['result'],'FOLD' if False else 'SCORE')
   g=self.post('flag_gap',desk=None,context={'rice':'old','pot':'other','flame':'high','batch':'small'})['result'];self.assertEqual(g['context']['pot'],'other')
-  self.assertEqual(len(self.get()['state']['gaps']),1);self.assertEqual(len(self.approve()['state']['gaps']),0)
+  self.assertEqual(len(self.get()['state']['gaps']),1)
+  # R11: a correction about the sixteen situations cannot answer one it never mentioned, so the gap stays open.
+  self.assertEqual([x['id'] for x in self.approve()['state']['gaps']],[g['id']])
  def test_health_schema_5_and_cache_busted_state(self):
   h=json.load(self.client.open(self.url+'/health'));self.assertEqual(h['state_schema'],5)
   self.assertEqual(json.load(self.client.open(self.url+'/api/state?schema=5'))['state']['learning']['supported'],0)
@@ -219,17 +248,43 @@ class HTTPTests(unittest.TestCase):
    r=urllib.request.Request(self.url+'/api/narration',data=b'{"which":"v1"}',headers={'Content-Type':'application/json','X-HT-CSRF':x['csrf'],'X-HT-Narration':'demo-only'})
    # cached for the identical fixed text: still served, no provider call
    self.assertEqual(fresh.open(r).read(),wav)
- def test_static_assets_r9_no_roles_no_inline_style(self):
-  html=self.client.open(self.url+'/').read().decode();js=self.client.open(self.url+'/app.js').read().decode();css=self.client.open(self.url+'/style.css').read().decode()
-  self.assertIn('/app.js?r10',html);self.assertIn('/style.css?r10',html);self.assertNotIn('data-role',html);self.assertNotIn('style="',js);self.assertNotIn('style="',html)
-  self.assertNotIn('Contributor',html);self.assertIn("Nana’s desk",html)
-  self.assertNotIn('style-removed',js)
-  self.assertNotIn("NEW_CASE: isRice()",js)
-  self.assertIn('ripple-grid',css)
-  self.assertIn('agent-strip',css)
-  self.assertIn('.reveal .big',css)
-  self.assertIn('.preset-item .btn',css)
-  self.assertIn('class="skip"',html)
+ def test_static_assets_and_r10_fallback(self):
+  def get(p):
+   r=self.client.open(self.url+p);return r.read(),r.headers
+  html,h=get('/');html=html.decode();js=(get('/app.js')[0]+get('/cloth.js')[0]).decode();css=get('/style.css')[0].decode()
+  for x in ('/app.js?r11','/cloth.js?r11','/style.css?r11','class="skip"','aria-live="polite"'):self.assertIn(x,html)
+  for bad in (' style=','onclick=','http://','https://'):
+   self.assertNotIn(bad,html.replace("xmlns='http://www.w3.org/2000/svg'",''));self.assertNotIn(bad,js)
+  self.assertIn("default-src 'self'",h['Content-Security-Policy']);self.assertNotIn('unsafe',h['Content-Security-Policy'])
+  self.assertIn('prefers-reduced-motion',css)
+  for f in ('/caprasimo.woff2','/sofia.woff2'):
+   d,h=get(f);self.assertEqual(d[:4],b'wOF2');self.assertEqual(h['Content-Type'],'font/woff2')
+  old=get('/classic')[0].decode();self.assertIn('/classic/app.js',old);self.assertIn('Nana’s desk',old)
+  self.assertIn('ripple-grid',get('/classic/style.css')[0].decode());self.assertTrue(get('/classic/app.js')[0])
+  for p in ('/../server.py','/static/app.js','/fonts/OFL-caprasimo.txt','/classic/../app.js'):self.assertEqual(self.status(self.client.open,self.url+p),404)
+ def test_gap_answer_needs_her_authority_and_never_generalises(self):
+  ctx={'rice':'old','pot':'other','flame':'high','batch':'small'}
+  g=self.post('flag_gap',desk=None,context=ctx,label='a  rice cooker')['result'];self.assertEqual(g['label'],'a rice cooker')
+  h=self.get()['state']['versions'][-1]['hash'];ok=dict(gap=g['id'],note='Rinse it three times.',approved=True)
+  self.assertEqual(self.status(self.post,'answer_gap',desk=None,**ok),403)
+  self.assertEqual(self.status(self.post,'answer_gap',**{**ok,'approved':False}),400);self.assertEqual(self.status(self.post,'answer_gap',**{**ok,'note':'  '}),400)
+  s=self.post('answer_gap',**ok)['state'];self.assertEqual(s['gaps'][0]['answer']['note'],'Rinse it three times.');self.assertEqual(s['gaps'][0]['answer']['via'],'demo')
+  self.assertEqual(s['versions'][-1]['hash'],h);self.assertEqual(s['agent']['gaps'],0)
+  self.assertEqual(self.post('boundary',desk=None,context=ctx)['result']['result'],'ASK') # the rule still does not reach there
+  self.assertEqual(self.status(self.post,'answer_gap',**ok),400)
+ def test_contributor_can_ask_for_a_question_and_it_is_logged_as_manual(self):
+  self.assertEqual(self.status(self.post,'ask_me',desk=None),403)
+  s=self.post('ask_me')['state'];self.assertTrue(s['learning']['pending_question']);self.assertEqual((s['agent']['manual_runs'],s['agent']['cron_runs']),(1,0))
+ def test_chest_keeps_cloths_apart_and_hides_ids(self):
+  m=self.mission();self.post('attempt',mission=m['id'],response='FOLD',why='',desk=None)
+  x=self.post('create_skill',desk=None,template='welcome',approved=True);self.csrf=x['csrf'];self.assertEqual(x['state']['domain']['title'],domain.WELCOME['title'])
+  raw=self.client.open(self.url+'/api/chest').read().decode();c=json.loads(raw)['cloths'];self.assertNotRegex(raw,'[a-f0-9]{64}')
+  self.assertEqual([(i['current'],i['sewn']) for i in c],[(False,1),(True,0)])
+  self.assertEqual(self.status(self.post,'open_cloth',desk=None,index=9),400);self.assertEqual(self.status(self.post,'open_cloth',desk=None,index=True),400)
+  x=self.post('open_cloth',desk=None,index=0);self.csrf=x['csrf'];self.assertEqual(x['state']['learning']['supported'],1);self.assertEqual(self.get()['state']['domain']['title'],domain.RICE['title'])
+  other=self.newclient();self.get(other);self.assertEqual(len(self.get(other,path='/api/chest')['cloths']),1)
+  self.post('revoke',desk=None,confirmed=True);self.assertEqual(self.get(path='/api/chest')['cloths'][0]['title'],'Withdrawn')
+  self.assertEqual(self.post('create_skill',desk=None,template='rice',approved=True)['state']['revoked'],False) # a withdrawn cloth is not a dead end
  def test_agent_brief_reports_real_reasoning_and_honest_counts(self):
   s=self.get()['state'];ag=s['agent']
   self.assertTrue(ag['active'])
@@ -255,7 +310,7 @@ class HTTPTests(unittest.TestCase):
   self.assertGreaterEqual(ag4['cron_runs'],1)
   # Revocation disables agent cleanly
   self.post('revoke',desk=None,confirmed=True)
-  self.assertFalse(self.get()['state']['agent']['active'])
+  a=self.get()['state']['agent'];self.assertFalse(a['active']);self.assertEqual((a['hypotheses'],a['draft'],a['upcoming']),([],None,[]))
  def test_full_judge_journey(self):
   m=self.mission();self.assertEqual(self.post('attempt',mission=m['id'],response='FOLD',why='',desk=None)['result']['status'],'SUPPORTED')
   s=self.approve()['state'];t=s['transfer'];a=self.mission(s)

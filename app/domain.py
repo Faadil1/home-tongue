@@ -27,4 +27,5 @@ def custom(p):
     actions=dict(zip(('FOLD','SCORE','REVERSE'),[clean(x,150) for x in labels]))
     if len(set(v.casefold() for v in actions.values()))!=3:raise ValueError('Actions must be distinct')
     actions['ASK']=ASK_LABEL
-    return {'title':title,'axes':axes,'actions':actions,'exception':None,'question':'Would this situation need an exception to the approved instruction?'}
+    who=' '.join(str(p.get('persona') or '').split())[:40]
+    return {'title':title,**({'persona':who} if who else {}),'axes':axes,'actions':actions,'exception':None,'question':'Would this situation need an exception to the approved instruction?'}

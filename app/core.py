@@ -156,8 +156,34 @@ def correct(s, condition, answer, note, approved, media=None, via='demo'):
     for t in s['teachbacks']:
         if t['status'] in ('APPROVED','AWAITING_CONTRIBUTOR'):t['status']='REVIEW_REQUIRED'
     s['transfer']=transfer_plan(s,old,new)
-    s['gaps']=[];s['observations']={}; s['due']=now();event(s,'correction',version=new['version'],changed=len(affected),via=via);mission(s)
+    s['observations']={}; s['due']=now();event(s,'correction',version=new['version'],changed=len(affected),via=via);mission(s)
     return new
+
+def hypothesis_rules(s):
+    """The exception patterns still compatible with the contributor's answers. Guesses in chalk, never facts."""
+    d=profile(s);cs=domain.contexts(d);out=[]
+    for a,b in itertools.combinations(d['axes'],2):
+        for v in d['axes'][a]:
+            for w in d['axes'][b]:
+                if all((cs[int(i)][a]==v and cs[int(i)][b]==w)==(x=='YES') for i,x in s['observations'].items()):out.append({a:v,b:w})
+    return out
+
+def draft(s):
+    """One pattern left and at least one YES: the agent may point at it. It never proposes the answer or approves."""
+    hs=hypothesis_rules(s);yes=[domain.contexts(profile(s))[int(i)] for i,x in s['observations'].items() if x=='YES']
+    return {'when':hs[0],'answered':len(s['observations']),'because':yes,'status':'PROPOSED'} if len(hs)==1 and yes else None
+
+def upcoming(s,n=2):
+    """What the deterministic scheduler would prepare after the current case. A preview: nothing is stored."""
+    t=copy.deepcopy(s);out=[]
+    for _ in range(n):
+        m=next((m for m in t['missions'] if m['status']=='PENDING'),None)
+        if m: # assume the chalked case is answered as approved; a slip would change the plan
+            e=evaluate(active(t),m['context']);m['status']='DONE';t['attempts'].append({'context':m['context'],'response':e,'expected':e,'status':'SUPPORTED','version':m['version'],'seed':False})
+        m=mission(t)
+        if not m:break
+        out.append({'context':m['context'],'purpose':m['purpose']})
+    return out
 
 def hypotheses(d=domain.PAPER):
     # Candidate exception patterns for an unanswered contributor preference, not authorized facts.
@@ -199,21 +225,21 @@ def questions_enabled(s):
 
 def request_question(s):
     if not active(s):raise ValueError('No active source')
-    s['questions_enabled']=True;event(s,'question_requested');return {'requested':True}
+    s['questions_enabled']=True;s['due']=min(s['due'],now()) if s.get('due') else now();event(s,'question_requested');return {'requested':True}
 
 def tick(s,source,stamp=None):
     if s['revoked'] or not active(s):return False
     stamp=now() if stamp is None else stamp
-    queued=False
+    queued=False;run=uid()
     # Practice does not wait for contributor questions or teach-back approval.
     if not any(m['status']=='PENDING' for m in s['missions']):
         m=mission(s)
         if m:
-            s['receipts'].append({'id':uid(),'at':stamp,'source':source,'kind':'practice_prepared','mission':m['id'],'version':m['version']});event(s,'practice_prepared',mission=m['id']);queued=True
+            s['receipts'].append({'id':uid(),'run':run,'at':stamp,'source':source,'kind':'practice_prepared','mission':m['id'],'version':m['version']});event(s,'practice_prepared',mission=m['id']);queued=True
     if not questions_enabled(s) or stamp<s['due'] or any(q['status']=='PENDING' for q in s['questions']):return queued
     q,n=select(s);s['due']=stamp+86400
     if not q:s['questions_enabled']=False;return queued
-    s['questions'].append(q);s['receipts'].append({'id':uid(),'at':stamp,'source':source,'kind':'question_queued','question':q['id'],'version':q['version']});event(s,'question_queued',question=q['id']);return True
+    s['questions'].append(q);s['receipts'].append({'id':uid(),'run':run,'at':stamp,'source':source,'kind':'question_queued','question':q['id'],'version':q['version']});event(s,'question_queued',question=q['id']);return True
 
 def respond(s,qid,answer,approved,via='demo'):
     q=next((x for x in s['questions'] if x['id']==qid and x['status']=='PENDING'),None)
@@ -223,15 +249,26 @@ def respond(s,qid,answer,approved,via='demo'):
     else:s['questions_enabled']=False
     s['due']=now()+86400;event(s,'question_answered',question=qid,answer=answer,via=via)
 
-def flag_gap(s,context):
+def flag_gap(s,context,label=''):
     d=profile(s)
     if s['revoked'] or not active(s):raise ValueError('No active source')
     if not isinstance(context,dict):raise ValueError('Invalid situation')
     clean={k:(context.get(k) if context.get(k) in d['axes'][k] else 'other') for k in d['axes']}
     if all(v!='other' for v in clean.values()):raise ValueError('The notebook already covers this')
-    if any(g['context']==clean for g in s.setdefault('gaps',[])):return next(g for g in s['gaps'] if g['context']==clean)
+    label=' '.join(str(label or '').split())[:60]
+    same=next((g for g in s.setdefault('gaps',[]) if g['context']==clean and g.get('label','')==label),None)
+    if same:return same
     if len(s['gaps'])>=10:raise ValueError('Nana already has enough open questions')
-    g={'id':uid(),'context':clean,'at':now()};s['gaps'].append(g);event(s,'gap_flagged',gap=g['id']);return g
+    g={'id':uid(),'context':clean,'label':label,'at':now()};s['gaps'].append(g);event(s,'gap_flagged',gap=g['id']);return g
+
+def answer_gap(s,gid,note,approved,via='demo'):
+    """Her own words about one uncovered situation. Quoted back for that situation only; never generalised into the rule."""
+    if s['revoked'] or not active(s) or approved is not True:raise ValueError('Active contributor approval required')
+    g=next((g for g in s.get('gaps',[]) if g['id']==gid and not g.get('answer')),None)
+    if not g:raise ValueError('That question is no longer open')
+    note=str(note or '').strip()[:500]
+    if not note:raise ValueError('Say it in your own words before approving')
+    g['answer']={'note':note,'at':now(),'via':via,'version':active(s)['version']};event(s,'gap_answered',gap=gid,via=via);return g
 
 def away(s,since):
     """Real, attributed activity after `since`; never synthesised."""
@@ -239,7 +276,7 @@ def away(s,since):
     for r in s.get('receipts',[]):
         if r['at']>since:out.append({'at':r['at'],'kind':r['kind'],'source':r['source']})
     for e in s.get('events',[]):
-        if e['at']>since and e['kind'] in ('correction','question_answered','teachback_review') and e.get('via')!='demo':out.append({'at':e['at'],'kind':e['kind'],'source':e.get('via','desk')})
+        if e['at']>since and e['kind'] in ('correction','question_answered','teachback_review','gap_answered') and e.get('via')!='demo':out.append({'at':e['at'],'kind':e['kind'],'source':e.get('via','desk')})
     return sorted(out,key=lambda x:x['at'])[-8:]
 
 def revoke(s):
@@ -260,7 +297,7 @@ def agent_brief(s):
     r=active(s);d=profile(s);cs=domain.contexts(d)
     total=len(cs)
     if not r or s['revoked']:
-        return {'active':False,'coverage':{'verified':0,'review_needed':0,'unseen':total,'total':total},'gaps':0,'candidates':0,'why_current':'Source withdrawn — the agent is stopped.','next_question':None,'last_receipt':None,'cron_runs':0,'manual_runs':0,'safety':{'unapproved_active':0,'guesses_made':0}}
+        return {'active':False,'coverage':{'verified':0,'review_needed':0,'unseen':total,'total':total},'gaps':0,'candidates':0,'hypotheses':[],'draft':None,'upcoming':[],'why_current':'Source withdrawn — the agent is stopped.','next_question':None,'last_receipt':None,'cron_runs':0,'manual_runs':0,'safety':{'unapproved_active':0,'guesses_made':0}}
     by={}
     for a in s['attempts']:
         if not a.get('seed'):by[canonical(a['context'])]=a
@@ -288,21 +325,22 @@ def agent_brief(s):
             yes_n=sum(h[cand['index']]=='YES' for h in hs)
             no_n=len(hs)-yes_n
             preview_q={'context':cand['context'],'candidates':len(hs),'yes_split':yes_n,'no_split':no_n,'gain':cand['gain'],'cost':cand['cost'],'policy':cand['policy']}
-    recs=s.get('receipts',[])
+    recs=s.get('receipts',[]);runs=lambda src:len({x.get('run',x['id']) for x in recs if x['source']==src})
     last_rec=recs[-1] if recs else None
     return {
         'active':True,
         'coverage':{'verified':verified,'review_needed':review_needed,'unseen':unseen,'total':total},
-        'gaps':len(s.get('gaps',[])),
+        'gaps':sum(not g.get('answer') for g in s.get('gaps',[])),
+        'hypotheses':hypothesis_rules(s),'draft':draft(s),'upcoming':upcoming(s),
         'candidates':len(hs),
         'why_current':why_current,
         'current_purpose':pend['purpose'] if pend else None,
         'queued_question':{'id':next_q['id'],'context':next_q['context'],'candidates':next_q['candidates'],'gain':next_q['gain'],'cost':next_q['cost'],'policy':next_q['policy']} if next_q else None,
         'preview_question':preview_q,
         'last_receipt':last_rec,
-        'cron_runs':sum(x['source']=='cron_exec' for x in recs),
-        'manual_runs':sum(x['source']=='manual_ui' for x in recs),
-        'safety':{'unapproved_active':0,'guesses_made':0},
+        'cron_runs':runs('cron_exec'),
+        'manual_runs':runs('manual_ui'),
+        'safety':{'unapproved_active':int(not r.get('approved') or rule_digest(r)!=r['hash']),'guesses_made':0},
         'persona':who
     }
 

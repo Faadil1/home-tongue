@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f0e4">
+  <title>Home Tongue — Living Family Knowledge</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='20' fill='%23bf3f28'/%3E%3Cpath d='M11 20h18v6a5 5 0 0 1-5 5h-8a5 5 0 0 1-5-5z' fill='%23fffaf1'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/classic/style.css?r10">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="#cook" data-go="cook" aria-label="Home Tongue">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="20" fill="#bf3f28"/>
+        <path d="M11 20h18v6a5 5 0 0 1-5 5h-8a5 5 0 0 1-5-5z" fill="#fffaf1"/>
+        <path d="M15 16c-2-2 2-3 0-5M21 16c-2-2 2-3 0-5M27 16c-2-2 2-3 0-5" fill="none" stroke="#fffaf1" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <span class="brand-word">Home <em>Tongue</em></span>
+    </a>
+    <nav class="tabs" aria-label="Sections" id="tabs">
+      <button type="button" data-go="cook" class="tab">Practice</button>
+      <button type="button" data-go="book" class="tab">Notebook</button>
+    </nav>
+    <div class="top-right">
+      <button type="button" id="desk-btn" class="desk-btn" aria-haspopup="dialog"><span id="desk-label">Nana’s desk</span> <span id="desk-count" class="count" hidden></span></button>
+      <button type="button" id="more-btn" class="more-btn" aria-label="More options" aria-haspopup="dialog">⋯</button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1" aria-live="polite"><p class="loading">Opening the notebook…</p></main>
+  <div id="sheet-back" class="sheet-back" hidden></div>
+  <aside id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></aside>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/classic/app.js?r10" defer></script>
+</body>
+</html>

@@ -53,6 +53,30 @@ class CoreTests(unittest.TestCase):
    headers.replace_header('Content-Type','application/json')
    self.assertRaises(ValueError,server.synthesize_demo)
 
+ def test_contrast_pair_distinguishes_scope_and_retries(self):
+  s=core.initial(domain.WELCOME);m=s['missions'][0];core.attempt(s,m['id'],'SCORE','first')
+  old=core.active(s);seen={core.canonical(a['context']) for a in s['attempts']}|{core.canonical(m['context']) for m in s['missions']}
+  ex=domain.WELCOME['exception'];new=core.correct(s,ex['when'],ex['answer'],ex['note'],True)
+  t=core.public(s)['transfer'];a,b=[x['context'] for x in t['cases']]
+  self.assertEqual(t['supported'],0);self.assertNotIn(core.canonical(a),seen);self.assertNotIn(core.canonical(b),seen)
+  self.assertNotEqual(core.evaluate(old,a),core.evaluate(new,a));self.assertEqual(core.evaluate(old,b),core.evaluate(new,b))
+  self.assertNotEqual(core.evaluate(new,a),core.evaluate(new,b))
+  m1=core.mission(s);self.assertEqual(m1['context'],a);self.assertEqual(m1['purpose'],'CORRECTION_TRANSFER')
+  core.attempt(s,m1['id'],core.evaluate(old,a),'old answer');self.assertEqual(core.public(s)['transfer']['supported'],0)
+  core.tick(s,'cron_exec');m2=core.mission(s);self.assertEqual(m2['context'],b);self.assertEqual(m2['purpose'],'CONTRAST_CONTROL')
+  core.attempt(s,m2['id'],core.evaluate(new,b),'unchanged');self.assertEqual(core.public(s)['transfer']['supported'],1)
+  m3=core.mission(s);self.assertEqual(m3['purpose'],'RECHECK');self.assertEqual(m3['context'],a)
+  core.attempt(s,m3['id'],core.evaluate(new,a),'corrected');self.assertEqual(core.public(s)['transfer']['supported'],2)
+  self.assertEqual(core.public(s)['transfer']['id'],t['id'])
+  core.revoke(s);self.assertIsNone(core.public(s)['transfer'])
+ def test_no_contrast_when_all_remaining_cases_change(self):
+  s=core.initial(domain.WELCOME);old=core.active(s)
+  new=core.correct(s,{'guest preference':'quiet'},'REVERSE','new',True)
+  # With all conversational cases already seen, no novel control can be offered.
+  for c in domain.contexts(domain.WELCOME):
+   if c['guest preference']=='conversation':s['missions'].append({'context':c})
+  self.assertIsNone(core.transfer_plan(s,old,new))
+
 class HTTPTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.old=server.DB;server.DB=Path(self.tmp.name)/'db.sqlite';self.http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler);self.thread=threading.Thread(target=self.http.serve_forever,daemon=True);self.thread.start();self.url='http://127.0.0.1:'+str(self.http.server_port);self.client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()));x=self.get();self.csrf=x['csrf'];self.state=x['state']
@@ -92,8 +116,8 @@ class HTTPTests(unittest.TestCase):
   self.assertTrue(next(m for m in s['missions'] if m['status']=='PENDING')['bridge'])
 
  def test_health_and_cache_busted_state(self):
-  h=json.load(self.client.open(self.url+'/health'));self.assertEqual(h['state_schema'],3)
-  x=json.load(self.client.open(self.url+'/api/state?schema=3'));self.assertEqual(x['state']['learning']['supported'],0)
+  h=json.load(self.client.open(self.url+'/health'));self.assertEqual(h['state_schema'],4)
+  x=json.load(self.client.open(self.url+'/api/state?schema=4'));self.assertEqual(x['state']['learning']['supported'],0)
  def test_independent_learning_and_scheduled_practice(self):
   s=self.state;self.assertEqual(s['learning']['supported'],0)
   self.post('manual_tick');m=s['missions'][0]
@@ -135,5 +159,18 @@ class HTTPTests(unittest.TestCase):
    self.post('correct',condition=domain.WELCOME['exception']['when'],answer='REVERSE',note=domain.WELCOME['exception']['note'],approved=True,version=1)
    self.assertRaises(urllib.error.HTTPError,req);mock.assert_called_once_with()
 
+ def test_contrast_http_ledger_survives_reload(self):
+  m=self.state['missions'][0];self.post('attempt',mission=m['id'],response='SCORE',why='initial')
+  ex=domain.WELCOME['exception'];x=self.post('correct',condition=ex['when'],answer=ex['answer'],note=ex['note'],approved=True,version=1)
+  t=x['state']['transfer'];self.assertEqual(t['supported'],0)
+  m=next(m for m in x['state']['missions'] if m['status']=='PENDING');self.assertNotIn('expected',m)
+  self.post('attempt',mission=m['id'],response='REVERSE',why='corrected')
+  server.scheduled('cron_exec');s=self.get()['state'];self.assertEqual(s['transfer']['id'],t['id']);self.assertEqual(s['transfer']['supported'],1)
+  m=next(m for m in s['missions'] if m['status']=='PENDING');self.assertEqual(m['purpose'],'CONTRAST_CONTROL')
+  expected='FOLD' if m['context']['guest preference']=='conversation' else 'SCORE'
+  self.post('attempt',mission=m['id'],response=expected,why='unchanged')
+  self.assertEqual(self.get()['state']['transfer']['supported'],2)
+
 if __name__=='__main__':unittest.main()
+
 

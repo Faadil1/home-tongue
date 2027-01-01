@@ -23,6 +23,7 @@ def custom(p):
     for row in rows:
         k=clean(row.get('name'),40);a=clean(row.get('a'),40);b=clean(row.get('b'),40)
         if k in ('__proto__','constructor','prototype') or k in axes or a.casefold()==b.casefold():raise ValueError('Conditions and their values must be distinct')
+        if 'other' in (a.casefold(),b.casefold()):raise ValueError('Use a more exact word than “other”')
         axes[k]=[a,b]
     actions=dict(zip(('FOLD','SCORE','REVERSE'),[clean(x,150) for x in labels]))
     if len(set(v.casefold() for v in actions.values()))!=3:raise ValueError('Actions must be distinct')

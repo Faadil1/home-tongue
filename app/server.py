@@ -14,9 +14,8 @@ NARRATION_ATTEMPTS=2
 MAX_DAILY_AUDIO=50
 MAX_SESSIONS=200
 SCHEMA=5
-AWAY_GAP=600
-CONTRIB={'correct','answer_question','review','answer_gap','ask_me'}
-DESK_ALLOWED=CONTRIB|{'boundary','revoke'}
+CONTRIB={'correct','answer_question','review','answer_gap','ask_me','revoke'}
+DESK_ALLOWED=CONTRIB|{'boundary'}
 MAX_DESKS=3
 CHEST=6
 ASSETS={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/cloth.js':('cloth.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8'),
@@ -75,7 +74,7 @@ def apply(s,action,p,c,sid,who='learner'):
         clip=p.get('clip')
         if clip and not c.execute('SELECT 1 FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone():raise ValueError('Invalid recording')
         a=core.attempt(s,p['mission'],p['response'],str(p.get('why','')));a['clip']=clip;return a
-    if action=='next':return core.mission(s)
+    if action=='next':return core.choose(s,p['context']) if p.get('context') is not None else core.mission(s)
     if action=='correct':
         if 'version' in p and (not core.active(s) or p['version']!=core.active(s)['version']):raise ValueError('Source changed; reload before approving')
         clip=p.get('clip');media=None
@@ -183,7 +182,9 @@ class Handler(BaseHTTPRequestHandler):
         cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''));v=cookie.get('ht_chest')
         ids=[x for x in (v.value.split('.') if v else []) if re.fullmatch('[a-f0-9]{64}',x)]
         for x in extra:
-            if x and x not in ids:ids.append(x)
+            if x: # most recently opened last, so the one in use is never the one dropped
+                if x in ids:ids.remove(x)
+                ids.append(x)
         return ids[-CHEST:]
     def handle_error(self,e):
         self.send({'error':str(e) if isinstance(e,(ValueError,PermissionError)) else 'Request failed. No change was applied.'},403 if isinstance(e,PermissionError) else 400 if isinstance(e,(ValueError,KeyError,TypeError)) else 503)
@@ -198,11 +199,11 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/state':
                     desk=self.headers.get('X-HT-Desk')
                     if desk:
-                        s,_=load(c,desk_session(c,desk));return self.send({'state':core.public(s),'csrf':'','desk':True})
+                        s,_=load(c,desk_session(c,desk));return self.send({'state':core.public(s,'desk'),'csrf':'','desk':True})
                     sid,fresh=session(c,self.sid());s,csrf=load(c,sid);now=core.now();since=s.get('seen',now);away=[]
-                    if not fresh and now-since>=AWAY_GAP:away=core.away(s,since)
-                    if now-since>=30:
-                        c.execute('BEGIN IMMEDIATE');s['seen']=now;save(c,sid,s);c.commit()
+                    if not fresh:away=core.away(s,since)
+                    if away or now-since>=30:
+                        c.execute('BEGIN IMMEDIATE');s,_=load(c,sid);away=core.away(s,since) if not fresh else [];s['seen']=now;core.mark_seen(s);save(c,sid,s);c.commit()
                     return self.send({'state':core.public(s),'csrf':csrf,'away':{'since':since,'items':away} if away else None},cookie=sid if fresh else None)
                 if path=='/api/chest':
                     me=self.sid();out=[]
@@ -274,7 +275,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(rid,str) or not re.fullmatch('[a-f0-9-]{16,64}',rid):raise ValueError('Request ID required')
                     sig=core.digest(p);prior=s['requests'].get(rid)
                     if prior and prior['hash']!=sig:raise ValueError('Request ID reused with different input')
-                    if prior:return self.send({'state':core.public(s),'result':prior['result']})
+                    if prior:return self.send({'state':core.public(s,who),'result':prior['result']})
                     if len(s['requests'])>=120 and action!='revoke':raise ValueError('Demo action quota reached')
                     if s['revoked'] and action not in ('boundary','create_skill','open_cloth'):raise ValueError('This source is withdrawn; start a fresh session in another private window')
                     if who=='desk' and action not in DESK_ALLOWED:raise PermissionError('Not available from a desk link')
@@ -304,8 +305,11 @@ class Handler(BaseHTTPRequestHandler):
                         c.commit();return self.send({'state':core.public(new),'csrf':new_csrf,'result':{'created':True}},cookie=new_sid,chest=self.chest(sid,new_sid))
                     result=apply(s,action,p,c,sid,who)
                     if action!='revoke':s['requests'][rid]={'hash':sig,'result':{'created':True} if action=='desk_link' else result}
-                    if who!='desk':s['seen']=core.now()
-                    save(c,sid,s);c.commit();return self.send({'state':core.public(s),'result':result})
+                    if who!='desk':
+                        news=core.away(s,s.get('seen',0))
+                        s['seen']=core.now()
+                        if not any(x['source'] in ('cron_exec','linked_desk') for x in news):core.mark_seen(s)
+                    save(c,sid,s);c.commit();return self.send({'state':core.public(s,who),'result':result})
                 else:return self.send({'error':'Not found'},404)
             # Provider call outside SQLite lock. Fail honestly; quota counts attempts.
             try:result=transcribe(data)

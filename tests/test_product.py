@@ -186,7 +186,7 @@ class HTTPTests(unittest.TestCase):
   self.assertEqual(self.status(lambda:nana.open(self.url+'/nana/'+tok)),200)
   for i in range(2):self.post('desk_link',desk=None)
   self.assertEqual(self.status(self.post,'desk_link',desk=None),400)
-  self.post('revoke',desk=None,confirmed=True);self.assertEqual(self.status(lambda:nana.open(urllib.request.Request(self.url+'/api/state',headers={'X-HT-Desk':tok}))),403)
+  self.post('revoke',confirmed=True);self.assertEqual(self.status(lambda:nana.open(urllib.request.Request(self.url+'/api/state',headers={'X-HT-Desk':tok}))),403)
  def test_away_summary_is_returned_once_and_only_after_a_gap(self):
   self.assertIsNone(self.get()['away'])
   with server.db() as c:
@@ -212,7 +212,7 @@ class HTTPTests(unittest.TestCase):
   self.assertEqual(self.post('attempt',mission=m['id'],response=expected,why='',desk=None)['result']['status'],'SUPPORTED')
   cond={'z preference':m['context']['z preference'],'case':m['context']['case']}
   s=self.post('correct',condition=cond,answer='REVERSE',note='lined bag',approved=True,version=1)['state'];self.assertEqual(s['attempts'][0]['status'],'REVIEW_REQUIRED')
-  self.post('revoke',desk=None,confirmed=True);self.assertNotIn('Pack the practice kit',json.dumps(self.get()['state']))
+  self.post('revoke',confirmed=True);self.assertNotIn('Pack the practice kit',json.dumps(self.get()['state']))
  def test_independent_practice_and_scheduled_worker(self):
   self.post('manual_tick',desk=None);m=self.mission()
   self.assertEqual(self.post('attempt',mission=m['id'],response='SCORE',why='',desk=None)['state']['learning']['needs_practice'],1)
@@ -272,6 +272,24 @@ class HTTPTests(unittest.TestCase):
   self.assertEqual(s['versions'][-1]['hash'],h);self.assertEqual(s['agent']['gaps'],0)
   self.assertEqual(self.post('boundary',desk=None,context=ctx)['result']['result'],'ASK') # the rule still does not reach there
   self.assertEqual(self.status(self.post,'answer_gap',**ok),400)
+ def test_only_her_side_can_withdraw(self):
+  self.assertEqual(self.status(self.post,'revoke',desk=None,confirmed=True),403);self.assertFalse(self.get()['state']['revoked'])
+  self.assertTrue(self.post('revoke',confirmed=True)['state']['revoked'])
+ def test_private_notes_stay_off_her_link(self):
+  self.post('teachback',desk=None,text='just for me',request_review=False);tok=self.post('desk_link',desk=None)['result']['token']
+  self.assertEqual(self.get(self.newclient(),desk=tok)['state']['teachbacks'],[]);self.assertEqual(len(self.get()['state']['teachbacks']),1)
+ def test_news_is_told_even_seconds_later_and_survives_an_unaware_click(self):
+  tok=self.post('desk_link',desk=None)['result']['token'];e=self.ex();m=self.mission()
+  self.post('correct',desk=tok,condition=e['when'],answer=e['answer'],note=e['note'],approved=True,version=1)
+  self.assertEqual(self.status(self.post,'attempt',mission=m['id'],response='FOLD',why='',desk=None),400) # stale square: refused, nothing stored
+  self.post('boundary',desk=None,context={}) # a click that knows nothing about it must not swallow the news
+  a=self.get()['away'];self.assertEqual([(i['kind'],i['source']) for i in a['items']],[('correction','linked_desk')]);self.assertIsNone(self.get()['away'])
+ def test_learner_may_pick_a_square_and_the_suggestion_is_not_lost(self):
+  m=self.mission();c={'rice':'old','pot':'thin','flame':'low','batch':'small'}
+  n=self.post('next',desk=None,context=c)['result'];self.assertEqual((n['context'],n['purpose']),(c,'SELF_CHOSEN'));self.assertEqual(sum(x['status']=='PENDING' for x in self.get()['state']['missions']),1)
+  self.post('attempt',mission=n['id'],response='SCORE',why='',desk=None);self.assertEqual(self.status(self.post,'next',desk=None,context=c),400);self.assertEqual(self.status(self.post,'next',desk=None,context={'rice':'old'}),400)
+  s=self.approve()['state'];t=s['transfer']['cases'][1]['context'];self.assertEqual(self.post('next',desk=None,context=t)['result']['purpose'],'CONTRAST_CONTROL')
+  self.assertEqual(self.post('next',desk=None,context=m['context'])['result']['context'],m['context'])
  def test_contributor_can_ask_for_a_question_and_it_is_logged_as_manual(self):
   self.assertEqual(self.status(self.post,'ask_me',desk=None),403)
   s=self.post('ask_me')['state'];self.assertTrue(s['learning']['pending_question']);self.assertEqual((s['agent']['manual_runs'],s['agent']['cron_runs']),(1,0))
@@ -283,7 +301,7 @@ class HTTPTests(unittest.TestCase):
   self.assertEqual(self.status(self.post,'open_cloth',desk=None,index=9),400);self.assertEqual(self.status(self.post,'open_cloth',desk=None,index=True),400)
   x=self.post('open_cloth',desk=None,index=0);self.csrf=x['csrf'];self.assertEqual(x['state']['learning']['supported'],1);self.assertEqual(self.get()['state']['domain']['title'],domain.RICE['title'])
   other=self.newclient();self.get(other);self.assertEqual(len(self.get(other,path='/api/chest')['cloths']),1)
-  self.post('revoke',desk=None,confirmed=True);self.assertEqual(self.get(path='/api/chest')['cloths'][0]['title'],'Withdrawn')
+  self.post('revoke',confirmed=True);self.assertEqual(self.get(path='/api/chest')['cloths'][-1]['title'],'Withdrawn')
   self.assertEqual(self.post('create_skill',desk=None,template='rice',approved=True)['state']['revoked'],False) # a withdrawn cloth is not a dead end
  def test_agent_brief_reports_real_reasoning_and_honest_counts(self):
   s=self.get()['state'];ag=s['agent']
@@ -309,7 +327,7 @@ class HTTPTests(unittest.TestCase):
   ag4=self.get()['state']['agent']
   self.assertGreaterEqual(ag4['cron_runs'],1)
   # Revocation disables agent cleanly
-  self.post('revoke',desk=None,confirmed=True)
+  self.post('revoke',confirmed=True)
   a=self.get()['state']['agent'];self.assertFalse(a['active']);self.assertEqual((a['hypotheses'],a['draft'],a['upcoming']),([],None,[]))
  def test_full_judge_journey(self):
   m=self.mission();self.assertEqual(self.post('attempt',mission=m['id'],response='FOLD',why='',desk=None)['result']['status'],'SUPPORTED')
@@ -319,7 +337,7 @@ class HTTPTests(unittest.TestCase):
   self.post('attempt',mission=b['id'],response=exp,why='',desk=None)
   s=self.get()['state'];self.assertEqual(s['transfer']['id'],t['id']);self.assertEqual(s['transfer']['supported'],2)
   self.assertEqual({r['source'] for r in s['receipts']}>={'cron_exec'},True)
-  self.post('revoke',desk=None,confirmed=True);self.assertTrue(self.get()['state']['revoked'])
+  self.post('revoke',confirmed=True);self.assertTrue(self.get()['state']['revoked'])
 
  def test_legacy_schema4_sessions_still_load_and_work(self):
   old=core.initial(domain.WELCOME)

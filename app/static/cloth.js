@@ -6,7 +6,7 @@ const Cloth = (() => {
     FOLD: ['#f0e4c9', '#e8dabb', '#f5ecd6'], SCORE: ['#e9a92a', '#e09e1f', '#f0b53a'], REVERSE: ['#d8412f', '#cb3728', '#e24c38'], fire: ['#ff7b3d', '#f56b2c', '#ff8a4c'], bone: ['#f5ecd6', '#eee2c6', '#fbf4e2'] };
   const SP = 12, G = 3, M = 8, FR = 7, GRAY = [[0, 0], [0, 1], [1, 1], [1, 0]];
   let cv, cx, fx, fc, hooks = {}, dpr = 1, stage = { x: 0, y: 0, w: 1, h: 1 }, W = 48, H = 36, TW = 0, TH = 0, portrait = false;
-  let axes = [], motif = 'rice', cells = [], patches = [], vis = { c: [0, 1, 2, 3], r: [0, 1, 2, 3] }, foldAnim = null, back = false, knots = [], flat = null;
+  let hem = false, axes = [], motif = 'rice', cells = [], patches = [], vis = { c: [0, 1, 2, 3], r: [0, 1, 2, 3] }, foldAnim = null, back = false, knots = [], flat = null;
   let cam = { s: 3, x: 0, y: 0, rot: 0 }, camT = null, raf = 0, dirty = true, base = null, backBase = null, cache = new Map(), drag = null, reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const rnd = n => { let s = n * 7919 + 13; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
   const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.ceil(w); c.height = Math.ceil(h); return c; };
@@ -138,9 +138,9 @@ const Cloth = (() => {
         g.strokeStyle = '#b9f0d8'; g.beginPath(); g.moveTo(X - ux * q, Y - uy * q); g.lineTo(X + ux * q, Y + uy * q); g.stroke(); } }
     if (loose) for (const [x, y, s] of [[w * .8, h - e, 1], [w - e, h * .3, .8]]) { for (const [col, o] of [['rgba(5,8,30,.5)', 4], ['#b9f0d8', 0]]) { g.strokeStyle = col; g.beginPath(); g.moveTo(x + o, y + o); g.bezierCurveTo(x + 46 * s + o, y + 20 + o, x - 50 * s + o, y + 50 * s + o, x + 14 * s + o, y + 70 * s + o); g.bezierCurveTo(x + 50 * s + o, y + 84 * s + o, x + 40 * s + o, y + 30 * s + o, x + 4 + o, y + 46 * s + o); g.stroke(); } }
   }
-  function crosses(g, w, h, prog = 1) { // her stitch: three big crosses, before the pull
+  function crosses(g, w, h, prog = 1) { // her stitch, before the pull: three long slanted tacks
     const n = 3, s = Math.min(w, h) * .15; g.lineCap = 'round'; g.lineWidth = Math.max(9, w / 42);
-    for (let k = 0; k < n; k++) { if (prog * n <= k) break; const x = w / 2 + (k - 1) * s * 2.6, y = h / 2; for (const [o, col] of [[5, 'rgba(5,8,30,.5)'], [0, '#ff5a43']]) { g.strokeStyle = col; g.beginPath(); g.moveTo(x - s + o, y - s + o); g.lineTo(x + s + o, y + s + o); g.moveTo(x + s + o, y - s + o); g.lineTo(x - s + o, y + s + o); g.stroke(); } }
+    for (let k = 0; k < n; k++) { if (prog * n <= k) break; const x = w / 2 + (k - 1) * s * 2.6, y = h / 2; for (const [o, col] of [[5, 'rgba(5,8,30,.5)'], [0, '#ff5a43']]) { g.strokeStyle = col; g.beginPath(); g.moveTo(x - s * .8 + o, y + s * 1.5 + o); g.lineTo(x + s * .8 + o, y - s * 1.5 + o); g.stroke(); } }
   }
   function overlay(kind, i, extra) {
     const k = 'o' + kind + (kind === 'ticks' ? extra : i) + W; if (cache.has(k)) return cache.get(k);
@@ -183,6 +183,7 @@ const Cloth = (() => {
     g.save(); g.shadowColor = 'rgba(52,18,4,.55)'; g.shadowBlur = 26 * dpr; g.shadowOffsetX = 10 * dpr; g.shadowOffsetY = 16 * dpr; g.fillStyle = C.deep; g.fillRect(b.x0 + .5, Math.max(0, b.y0) + .5, b.x1 - b.x0 - 1, Math.min(TH, b.y1) - Math.max(0, b.y0) - 1); g.restore();
     if (n && !foldAnim) for (let k = Math.min(4, 2 ** n - 1); k > 0; k--) { const o = k * 1.1; g.fillStyle = k % 2 ? '#31448c' : '#111a3d'; g.fillRect(b.x0 + o, Math.max(0, b.y0) + o, b.x1 - b.x0, Math.min(TH, b.y1) - Math.max(0, b.y0)); }
     g.drawImage(base, b.x0 * S, (b.y0 + FR) * S, (b.x1 - b.x0) * S, (b.y1 - b.y0) * S, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+    if (hem && !n) { g.save(); g.lineWidth = 1.1; g.lineCap = 'round'; for (const [o, col] of [[.5, 'rgba(5,8,30,.6)'], [0, '#b9f0d8']]) { g.strokeStyle = col; g.setLineDash([3.4, 2.6]); g.strokeRect(8.6 + o, 8.6 + o, TW - 17.2, TH - 17.2); } g.restore(); }
     for (const r of vis.r) for (const c of vis.c) { const k = cells[at(r, c)]; if (k) drawCell(g, k, now); }
   }
   function drawPatches(g) {
@@ -193,7 +194,7 @@ const Cloth = (() => {
         cache.set(k, s); }
       if (p.answer) { g.save(); g.shadowColor = 'rgba(52,18,4,.5)'; g.shadowBlur = 14 * dpr; g.shadowOffsetY = 6 * dpr; g.drawImage(s, b.x, b.y, b.w, b.h); g.restore(); } else g.drawImage(s, b.x, b.y, b.w, b.h); });
   }
-  const patchBox = n => portrait ? { x: n * 46 + 1, y: TH + FR + 3, w: 42, h: 30 } : { x: TW + 5, y: n * 44 + 2, w: 46, h: 38 };
+  const patchBox = n => portrait ? { x: n * 46 + 1, y: patches[n]?.answer ? TH - 2 : TH + FR + 3, w: 42, h: 30 } : { x: patches[n]?.answer ? TW - 3 : TW + 5, y: n * 44 + 2, w: 46, h: 38 };
   function drawBack(g) {
     g.save(); g.shadowColor = 'rgba(52,18,4,.55)'; g.shadowBlur = 26 * dpr; g.shadowOffsetY = 16 * dpr; g.drawImage(backBase, 0, 0, TW, TH); g.restore();
     for (const c of cells) { const q = rc(c.i), x = TW - cellX(q.c) - W, y = cellY(q.r), r = rnd(c.i + 90), col = c.know ? C[c.know][0] : '#5f77bd';
@@ -239,10 +240,10 @@ const Cloth = (() => {
     init(canvas, fxCanvas, h) { cv = canvas; fx = fxCanvas; cx = cv.getContext('2d'); fc = fx.getContext('2d'); hooks = h; },
     light, plaster, rc, at, reduce,
     layout(rect, isPortrait) { // stage rectangle in CSS px; returns true when the weave had to be re-cut
-      dpr = Math.min(2, devicePixelRatio || 1); stage = rect; for (const c of [cv, fx]) { c.width = innerWidth * dpr; c.height = innerHeight * dpr; }
+      dpr = Math.min(2, devicePixelRatio || 1); stage = rect; for (const c of [cv, fx]) { c.width = innerWidth * dpr; c.height = innerHeight * dpr; } if (foldAnim) foldAnim.img = null;
       const w = isPortrait ? 36 : 48, hh = isPortrait ? 40 : 36; if (w !== W || !base || portrait !== isPortrait) { W = w; H = hh; portrait = isPortrait; TW = 2 * M + 5 * G + 4 * W; TH = 2 * M + 5 * G + 4 * H; cache.clear(); buildBase(); } redraw();
     },
-    model(m) { const k = m.axes.map(a => a.k + a.v).join(); axes = m.axes; if (motif !== m.motif || this._k !== k) { cache.clear(); this._k = k; } motif = m.motif; cells = m.cells.map((c, i) => ({ ...c, i, anim: cells[i]?.anim || null })); for (const k2 of [...cache.keys()]) if (k2[0] === 'p') cache.delete(k2); patches = (m.patches || []).slice(0, 4); redraw(); },
+    model(m) { const k = m.axes.map(a => a.k + a.v).join(); axes = m.axes; if (motif !== m.motif || this._k !== k) { cache.clear(); this._k = k; } motif = m.motif; cells = m.cells.map((c, i) => ({ ...c, i, anim: cells[i]?.anim || null })); for (const k2 of [...cache.keys()]) if (k2[0] === 'p') cache.delete(k2); patches = m.patches || []; hem = !!m.hem; redraw(); },
     cell: i => cells[i], update(i, p) { Object.assign(cells[i], p); redraw(); },
     get folds() { return folded(); }, reps: () => vis.r.flatMap(r => vis.c.map(c => at(r, c))), setFolds(s) { vis = visFor(s); redraw(); },
     fold(s, dur = 900) { // one axis at a time; resolves when flat again
@@ -255,7 +256,7 @@ const Cloth = (() => {
       else if (where === 'packet') { b = bounds(vis); fill = folded().length ? .8 : .97; rot = 0; } else if (where.patch !== undefined) { const p = patchBox(where.patch); b = { x0: p.x - 60, x1: p.x + p.w + 8, y0: p.y - 30, y1: p.y + p.h + 20 }; }
       else { const q = rc(where.cell); b = { x0: cellX(q.c), x1: cellX(q.c) + W, y0: cellY(q.r), y1: cellY(q.r) + H }; fill = .84; }
       const s = Math.min(stage.w * fill / (b.x1 - b.x0), stage.h * fill / (b.y1 - b.y0), 17), B = { s, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, rot };
-      if (!dur || reduce.matches) { cam = B; camT = null; redraw(); hooks.moved?.(); return Promise.resolve(); } return new Promise(done => { camT = { a: { ...cam }, b: B, t0: performance.now(), dur, done }; kick(); });
+      if (!dur || reduce.matches) { cam = B; const was = camT; camT = null; redraw(); was?.done(); hooks.moved?.(); return Promise.resolve(); } return new Promise(done => { camT?.done(); camT = { a: { ...cam }, b: B, t0: performance.now(), dur, done }; kick(); });
     },
     turn(b) { back = b; redraw(); }, isBack: () => back,
     thread(d) { drag = d; kick(); }, colour: a => C[a]?.[0] || '#f3f8f7',

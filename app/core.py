@@ -52,7 +52,7 @@ def initial(d=None, source=None, seed=True):
         for i in indices:
             ctx=cs[i];ans=evaluate(r,ctx)
             s['attempts'].append({'id':uid(),'context':ctx,'response':ans,'expected':ans,'status':'SUPPORTED','version':1,'seed':True,'why':'Seeded demonstration history'})
-    mission(s,preferred=cs[fx['first']] if fx else cs[14] if d==domain.PAPER else cs[12] if seed else None);return s
+    mission(s,preferred=cs[fx['first']] if fx else cs[14] if d==domain.PAPER else cs[12] if seed else None);mark_seen(s);return s
 
 def learning(s):
     r=active(s);by={}
@@ -122,6 +122,20 @@ def mission(s,preferred=None):
         elif options:ctx=min(options,key=key);purpose='RECHECK'
         else:return None
     m={'id':uid(),'context':ctx,'version':r['version'],'expected':evaluate(r,ctx),'status':'PENDING','bridge':purpose=='CORRECTION_TRANSFER','purpose':purpose}
+    s['missions'].append(m);return m
+
+def choose(s,ctx):
+    """The learner picks the square. The agent's unanswered suggestion is put back, not counted as met."""
+    r=active(s)
+    if not r or not valid(ctx,profile(s)):raise ValueError('Pick a square on the cloth')
+    a=next((a for a in reversed(s['attempts']) if not a.get('seed') and a['context']==ctx),None)
+    if a and a['status']=='SUPPORTED' and a['response']==evaluate(r,ctx):raise ValueError('That one already holds')
+    m=next((m for m in s['missions'] if m['status']=='PENDING'),None)
+    if m and m['context']==ctx:return m
+    if m:s['missions'].remove(m)
+    case=next((c for c in (transfer_status(s) or {'cases':[]})['cases'] if c['context']==ctx),None)
+    purpose={'CHANGED':'CORRECTION_TRANSFER','UNCHANGED':'CONTRAST_CONTROL'}[case['role']] if case else 'SELF_CHOSEN'
+    m={'id':uid(),'context':dict(ctx),'version':r['version'],'expected':evaluate(r,ctx),'status':'PENDING','bridge':purpose=='CORRECTION_TRANSFER','purpose':purpose,'chosen':True}
     s['missions'].append(m);return m
 
 def event(s,kind,**details): s['events'].append({'id':uid(),'kind':kind,'at':now(),**details})
@@ -258,7 +272,8 @@ def flag_gap(s,context,label=''):
     label=' '.join(str(label or '').split())[:60]
     same=next((g for g in s.setdefault('gaps',[]) if g['context']==clean and g.get('label','')==label),None)
     if same:return same
-    if len(s['gaps'])>=10:raise ValueError('Nana already has enough open questions')
+    if sum(not g.get('answer') for g in s['gaps'])>=4:raise ValueError('Four questions are already waiting. Let those be answered first')
+    if len(s['gaps'])>=24:raise ValueError('This cloth has no room for another patch')
     g={'id':uid(),'context':clean,'label':label,'at':now()};s['gaps'].append(g);event(s,'gap_flagged',gap=g['id']);return g
 
 def answer_gap(s,gid,note,approved,via='demo'):
@@ -270,13 +285,15 @@ def answer_gap(s,gid,note,approved,via='demo'):
     if not note:raise ValueError('Say it in your own words before approving')
     g['answer']={'note':note,'at':now(),'via':via,'version':active(s)['version']};event(s,'gap_answered',gap=gid,via=via);return g
 
+def mark_seen(s):s['seen_n']=[len(s.get('receipts',[])),len(s.get('events',[]))]
+
 def away(s,since):
-    """Real, attributed activity after `since`; never synthesised."""
-    out=[]
-    for r in s.get('receipts',[]):
-        if r['at']>since:out.append({'at':r['at'],'kind':r['kind'],'source':r['source']})
-    for e in s.get('events',[]):
-        if e['at']>since and e['kind'] in ('correction','question_answered','teachback_review','gap_answered') and e.get('via')!='demo':out.append({'at':e['at'],'kind':e['kind'],'source':e.get('via','desk')})
+    """Real, attributed activity the learner has not been shown; never synthesised. Counted by position, so same-second news is kept."""
+    out=[];n=s.get('seen_n')
+    for i,r in enumerate(s.get('receipts',[])):
+        if (i>=n[0] if n else r['at']>since):out.append({'at':r['at'],'kind':r['kind'],'source':r['source']})
+    for i,e in enumerate(s.get('events',[])):
+        if (i>=n[1] if n else e['at']>since) and e['kind'] in ('correction','question_answered','teachback_review','gap_answered') and e.get('via')!='demo':out.append({'at':e['at'],'kind':e['kind'],'source':e.get('via','desk')})
     return sorted(out,key=lambda x:x['at'])[-8:]
 
 def revoke(s):
@@ -290,7 +307,7 @@ def revoke(s):
     for a in s['attempts']:a['context']={}
     for m in s['missions']:m['context']={}
     for q in s['questions']:q['context']={}
-    s.pop('transfer',None);s['gaps']=[];s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
+    s.pop('transfer',None);s.pop('seen_n',None);s['gaps']=[];s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
 
 def agent_brief(s):
     """Honest, deterministic agent status & next-question recommendation computed from real state."""
@@ -313,6 +330,7 @@ def agent_brief(s):
         'TARGETED_PRACTICE':'Your last answer differed from the approved notebook — picking the closest fresh case to reinforce the rule.',
         'RECHECK':'Re-checking a case affected by a recent rule change or miss.',
         'REHEARSAL':'All distinct situations have been shown — offering a bounded rehearsal.',
+        'SELF_CHOSEN':'You picked this one yourself.',
         'NEW_CASE':'Selected an unseen situation to expand coverage beyond the initial examples.'
     }
     why_current=reasons.get(pend['purpose'],'Monitoring approved rules and waiting for the next run.') if pend else 'No pending case right now — ready to prepare the next one.'
@@ -344,8 +362,10 @@ def agent_brief(s):
         'persona':who
     }
 
-def public(s):
-    out=copy.deepcopy(s);out.pop('requests',None);out.pop('consumed',None)
+def public(s,viewer='learner'):
+    out=copy.deepcopy(s);out.pop('requests',None);out.pop('seen_n',None)
+    if viewer=='desk':out['teachbacks']=[t for t in out['teachbacks'] if t['status']!='SELF_PRACTICE'] # kept by the learner, for the learner
+    out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
     d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s);return out

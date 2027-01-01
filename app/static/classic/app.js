@@ -2,7 +2,7 @@
 /* Home Tongue — Living family knowledge with real human approval and visible agent autonomy. */
 
 const TOKEN = (location.pathname.match(/^\/nana\/([A-Za-z0-9_-]{20,64})$/) || [])[1] || null;
-const CONTRIB = new Set(['correct', 'answer_question', 'review']);
+const CONTRIB = new Set(['correct', 'answer_question', 'review', 'revoke']);
 let state, csrf, away = null, tab = 'cook', sheet = null, busy = false, last = null;
 let mapSel = null, probe = {}, probeOut = null, audioId = null, recorder = null, recTimer = null;
 let sheetOpener = null, player = null, playerURL = null, aiBlocked = {}, rippleFlash = false;

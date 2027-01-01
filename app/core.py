@@ -60,6 +60,27 @@ def learning(s):
     supported=sum(bool(r) and a['status']=='SUPPORTED' and a['response']==evaluate(r,a['context']) for a in by.values())
     return {'supported':supported,'attempted':len(by),'total':len(domain.contexts(profile(s))),'needs_practice':len(by)-supported,'pending_review':sum(t['status']=='AWAITING_CONTRIBUTOR' for t in s['teachbacks']),'pending_question':any(q['status']=='PENDING' for q in s['questions'])}
 
+def transfer_plan(s,old,new):
+    """Pick two genuinely unseen cases with different current answers, one unchanged."""
+    seen={canonical(a['context']) for a in s['attempts']}|{canonical(m['context']) for m in s['missions']}
+    cs=[c for c in domain.contexts(profile(s)) if canonical(c) not in seen]
+    changed=[c for c in cs if evaluate(old,c)!=evaluate(new,c)]
+    stable=[c for c in cs if evaluate(old,c)==evaluate(new,c)]
+    pairs=[(a,b) for a in changed for b in stable if evaluate(new,a)!=evaluate(new,b)]
+    if not pairs:return None
+    a,b=min(pairs,key=lambda pair:(int(evaluate(old,pair[0])!=evaluate(old,pair[1])),sum(pair[0][k]!=pair[1][k] for k in pair[0]),canonical(pair[0]),canonical(pair[1])))
+    return {'id':uid(),'version':new['version'],'from_version':old['version'],'cases':[{'role':'CHANGED','context':a},{'role':'UNCHANGED','context':b}]}
+
+def transfer_status(s):
+    plan=s.get('transfer')
+    if not plan or not active(s) or plan['version']!=active(s)['version']:return None
+    out=copy.deepcopy(plan)
+    for case in out['cases']:
+        a=next((a for a in reversed(s['attempts']) if not a.get('seed') and a['version']==plan['version'] and a['context']==case['context']),None)
+        case['status']='NOT_TRIED' if not a else 'SUPPORTED' if a['status']=='SUPPORTED' and a['response']==evaluate(active(s),a['context']) else 'NEEDS_PRACTICE'
+    out['supported']=sum(c['status']=='SUPPORTED' for c in out['cases'])
+    return out
+
 def mission(s,preferred=None):
     r=active(s)
     if not r: return None
@@ -78,7 +99,14 @@ def mission(s,preferred=None):
         contrast=int(missed and expected!=evaluate(r,recent['context']))
         return (-int(changed(c)),contrast,distance,canonical(c))
     purpose='NEW_CASE'
-    if options:
+    plan=transfer_status(s)
+    target=next((c for c in plan['cases'] if c['status']=='NOT_TRIED' and c['context'] in options),None) if plan else None
+    retry=next((c for c in plan['cases'] if c['status']=='NEEDS_PRACTICE' and sum(m['version']==r['version'] and m['context']==c['context'] for m in s['missions'])<3),None) if plan else None
+    if target:
+        ctx=target['context'];purpose='CORRECTION_TRANSFER' if target['role']=='CHANGED' else 'CONTRAST_CONTROL'
+    elif retry:
+        ctx=retry['context'];purpose='RECHECK'
+    elif options:
         ctx=preferred if preferred in options else min(options,key=key)
         if changed(ctx):purpose='CORRECTION_TRANSFER'
         elif missed:purpose='TARGETED_PRACTICE'
@@ -126,6 +154,7 @@ def correct(s, condition, answer, note, approved, media=None):
         if q['status']=='PENDING':q['status']='SUPERSEDED'
     for t in s['teachbacks']:
         if t['status'] in ('APPROVED','AWAITING_CONTRIBUTOR'):t['status']='REVIEW_REQUIRED'
+    s['transfer']=transfer_plan(s,old,new)
     s['observations']={}; s['due']=now();event(s,'correction',version=new['version'],changed=len(affected));mission(s)
     return new
 
@@ -204,10 +233,11 @@ def revoke(s):
     for a in s['attempts']:a['context']={}
     for m in s['missions']:m['context']={}
     for q in s['questions']:q['context']={}
-    s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
+    s.pop('transfer',None);s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
 
 def public(s):
     out=copy.deepcopy(s);out.pop('requests',None);out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
-    d=profile(s);out['learning']=learning(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);return out
+    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);return out
+

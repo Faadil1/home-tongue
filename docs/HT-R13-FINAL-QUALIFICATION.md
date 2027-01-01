@@ -46,17 +46,31 @@ The four squares are never hard-coded: the picture is the difference between two
 
 Both sides were recorded with a real browser against a local server.
 
-@@REVIEW@@
+## Independent review
+
+Three reviewers who had not built any of it used the product in a real browser, without seeing each other's notes. Two of them then re-checked the fixes. No scores were asked for. These are AI reviewers, so this is not the owner's acceptance.
+
+| Reviewer | First verdict | After the fixes |
+|---|---|---|
+| Cold first impression | No blocker. Understood before any click: "A keepsake that records how a grandmother really cooks rice." The return screen undid the payoff, and folding was where they stalled | Both redesigned. **Not re-reviewed by a fresh pair of eyes** |
+| Robustness and accessibility | One blocker: turning the cloth over just after approving froze the page | No blocker. Every original main finding gone. Three leftovers then fixed: triple clicks, a console error, and no timeout on a silent server |
+| Backend, security, honesty | Three blockers: one slow connection stopped all saving; about 200 anonymous visits locked everyone out; redeploying silently made a public page private | Slow connection and redeploy fixed. The lock-out fix could delete real cloths in a crowd, so it was rewritten and tested, **but not re-reviewed** |
+
+What held from the start: nobody but the contributor's side can approve, and 558 corrections produced no stray change.
+
+Left as they are: a private link cannot be revoked on its own (withdrawing the cloth ends it), and the demo's stand-in for Nana Rose still works after a private link is made. It is labelled as a stand-in.
+
+**Under attack.** With 500 cloths open, newcomers replace the oldest untouched ones. Work is kept unless nothing else is left, nobody came back for a day, and there is no private link. If all 500 hold recent work, newcomers are asked to wait.
 
 ## Regression
 
 | Check | Result |
 |---|---|
-| Unit and HTTP tests | @@UNIT@@ |
+| Unit and HTTP tests | 55 of 55 |
 | Experimental engine | 5 of 5 |
 | Browser scenarios | 14 of 14: corrections, wrong answers, keyboard only, private link, abstention, narrowing questions, custom routines, withdrawal and `/classic`, credit, disputes, inferred doubt, rotation, impatient hands, seven screen sizes |
 | Contrast | Lowest median 4.83:1. One phone axis label touches 4.32:1 at its worst point |
-| Rollback | R12's code ran on a database written by the first R13 build: health, state and worker fine |
+| Rollback | R12's code ran on a database written by R13: health, state and worker fine. Nothing has been restored on Fly |
 
 Run them again:
 
@@ -74,6 +88,7 @@ node tests/e2e/r11.js
 - No check with a screen reader, a physical phone, Firefox or Safari.
 - Fly does not label a run as scheduled or manual. The verifier can rule out most manual starts, not one pressed between 10 seconds before and 45 seconds after the due time.
 - If visitors use up the monthly Fly limit, the page goes down until it is raised.
+- The browser scenarios run locally, not in CI. CI runs the unit tests, the engine tests and a syntax check.
 - Anyone can use up the day's 50 voice clips. Typing still works.
 - Withdrawing removes the words from the database and its log. Checkpoints taken earlier still contain them.
 - Uploaded voice clips go to Deepgram for transcription, with consent asked each time.

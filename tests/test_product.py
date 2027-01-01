@@ -171,6 +171,62 @@ class HTTPTests(unittest.TestCase):
   self.post('attempt',mission=m['id'],response=expected,why='unchanged')
   self.assertEqual(self.get()['state']['transfer']['supported'],2)
 
+ def test_static_assets_r8_and_no_duplicate_nav_ids(self):
+  html=self.client.open(self.url+'/').read().decode()
+  js=self.client.open(self.url+'/app.js').read().decode()
+  css=self.client.open(self.url+'/style.css').read().decode()
+  self.assertIn('/style.css?r8',html)
+  self.assertIn('/app.js?r8',html)
+  self.assertIn('data-role="learner"',html)
+  self.assertIn('data-role="contributor"',html)
+  self.assertIn('data-nav="practice"',html)
+  self.assertIn('data-nav="impact"',html)
+  self.assertIn('data-nav="handoff"',html)
+  self.assertNotIn("id=\"to-handoff\"",js)
+  self.assertNotIn("on('to-handoff'",js)
+  self.assertNotIn('style="',js)
+  self.assertIn('.role-switch',css)
+
+ def test_full_solo_judge_journey_regression(self):
+  # Fresh session -> initial attempt -> boundary abstention -> v2 correction
+  m=self.state['missions'][0]
+  a=self.post('attempt',mission=m['id'],response='SCORE',why='initial check')['result']
+  self.assertEqual(a['status'],'SUPPORTED')
+  self.assertEqual(self.post('boundary',context={'unknown_condition':'unapproved'})['result']['result'],'ASK')
+  self.assertEqual(self.post('boundary',context={})['result']['result'],'ASK')
+  ex=domain.WELCOME['exception']
+  s=self.post('correct',condition=ex['when'],answer=ex['answer'],note=ex['note'],approved=True,version=1)['state']
+  self.assertEqual(s['versions'][-1]['version'],2)
+  self.assertEqual(sum(x['status']=='REVIEW_REQUIRED' for x in s['attempts']),3)
+  self.assertEqual(sum(x['status']=='SUPPORTED' for x in s['attempts']),1)
+  # Transfer contrast pair: Case A changed, Case B unchanged
+  t=s['transfer'];self.assertEqual(len(t['cases']),2);self.assertEqual(t['supported'],0)
+  m1=next(x for x in s['missions'] if x['status']=='PENDING')
+  self.post('attempt',mission=m1['id'],response='REVERSE',why='case A')
+  # Manual question vs scheduled worker receipt distinction
+  self.post('manual_tick')
+  s=self.get()['state']
+  m2=next(x for x in s['missions'] if x['status']=='PENDING')
+  expected2='FOLD' if m2['context']['guest preference']=='conversation' else 'SCORE'
+  self.post('attempt',mission=m2['id'],response=expected2,why='case B')
+  server.scheduled('cron_exec')
+  s=self.get()['state']
+  self.assertIn('manual_ui',[r['source'] for r in s['receipts']])
+  self.assertIn('cron_exec',[r['source'] for r in s['receipts']])
+  # Teach-back & Contributor review
+  tb=self.post('teachback',text='Ask where quiet guests feel comfortable when the room is busy.',request_review=True)['result']
+  self.assertEqual(tb['status'],'AWAITING_CONTRIBUTOR')
+  rbody=json.dumps({'action':'review','request_id':core.uid(),'id':tb['id'],'approved':True,'decision':'APPROVED','note':'Clear and accurate.'}).encode()
+  rreq=urllib.request.Request(self.url+'/api/action',data=rbody,headers={'Content-Type':'application/json','X-HT-CSRF':self.csrf})
+  rev=json.load(self.client.open(rreq))['result']
+  self.assertEqual(rev['status'],'APPROVED')
+  # Reload persistence + withdrawal
+  s=self.get()['state']
+  self.assertEqual(s['transfer']['supported'],2)
+  self.assertEqual(s['teachbacks'][0]['status'],'APPROVED')
+  self.post('revoke',confirmed=True)
+  self.assertTrue(self.get()['state']['revoked'])
+
 if __name__=='__main__':unittest.main()
 
 

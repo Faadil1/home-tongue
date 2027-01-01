@@ -1,2 +1,48 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Home Tongue — Carry it forward</title><link rel="stylesheet" href="/style.css?r7"></head><body><header><a class="brand" href="/" aria-label="Home Tongue home"><span class="mark">∿</span><span>home<span class="brand-accent">tongue.</span></span></a><span class="mode">Fictional sandbox</span></header><div class="shell"><aside><div class="side-title">YOUR KNOWLEDGE</div><nav aria-label="Product views"><button data-view="practice" class="active">Practice</button><button data-view="workshop">Contributor</button><button data-view="memory">Living memory</button><button data-view="handoff">Teach back</button></nav><div class="side-bottom"><strong>Whose knowledge?</strong><p>Practise independently. Only the contributor can change an approved instruction.</p></div></aside><main id="main" aria-live="polite"><p>Opening your practice room…</p></main></div><footer><span>Carry it forward.</span><span>Fictional routines · English · Human approval required for rule changes</span></footer><div id="toast" role="status" aria-live="polite"></div><script src="/app.js?r7" defer></script></body></html>
-
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Home Tongue — Living Knowledge</title>
+  <link rel="stylesheet" href="/style.css?r8">
+</head>
+<body>
+  <header>
+    <a class="brand" href="#practice" data-nav="practice" aria-label="Home Tongue home">
+      <span class="mark" aria-hidden="true">∿</span>
+      <span>home<span class="brand-accent">tongue.</span></span>
+    </a>
+    <div class="header-right">
+      <div class="role-switch" role="group" aria-label="Sandbox role">
+        <button type="button" data-role="learner" class="role-btn active" aria-pressed="true">Learner</button>
+        <button type="button" data-role="contributor" class="role-btn" aria-pressed="false">Contributor</button>
+      </div>
+      <span class="mode" title="Solo judge sandbox with seeded example history and fictional role switching">Fictional sandbox</span>
+    </div>
+  </header>
+  <div class="shell">
+    <aside>
+      <div class="side-title">Sandbox views</div>
+      <nav aria-label="Product views">
+        <button type="button" data-nav="practice" data-view="practice" class="active">Practice</button>
+        <button type="button" data-nav="impact" data-view="impact">Rule &amp; Impact</button>
+        <button type="button" data-nav="handoff" data-view="handoff">Teach &amp; Agent</button>
+      </nav>
+      <div class="side-bottom">
+        <strong>One rule, human-owned.</strong>
+        <p>Demo role switch lets one judge try both roles. Only the Contributor role can approve a rule change.</p>
+        <button type="button" class="side-link" data-nav="create">Choose or create a practice</button>
+      </div>
+    </aside>
+    <main id="main" aria-live="polite">
+      <p class="loading-msg">Opening your practice room…</p>
+    </main>
+  </div>
+  <footer>
+    <span>Carry it forward.</span>
+    <span>Fictional routines · English · <button type="button" class="footer-link" data-nav="create">Switch or create practice</button></span>
+  </footer>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js?r8" defer></script>
+</body>
+</html>

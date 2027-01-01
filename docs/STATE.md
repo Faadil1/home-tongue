@@ -23,3 +23,6 @@ Owner approved continuation after private screenshots. New default fictional hos
 
 ## R6.1 — narration format repair (2027-01-01 EST)
 - Owner live R6 diagnostic: Deepgram gateway returned WAV bytes, but previous shared upload validation rejected them. Exact failing predicate not observed. R6.1 requests bounded 24 kHz mono raw PCM through the same gateway and writes a canonical WAV locally; microphone upload 25 s cap unchanged. Existing valid narration cache preserved; a new format-scoped cache allows at most two additional explicit attempts with cooldown. No direct provider call by builder. Local 14 product tests PASS, including PCM contract and legacy exhausted-attempt migration. Owner redeploy and audible TTS verification pending.
+
+## R7 — transfer contrast (2027-01-01 EST)
+- Owner reports live R6.1 natural voice works (9-second playback screenshot). R7 introduces genuinely unseen affected/unchanged pair, scoped current-version evidence, case-first UX and visible agent queue. 17 product tests PASS; JS/shell and template smoke PASS; actual Chromium binary unavailable. One-shot worker qualification script provided; no production/public promotion or new provider calls. Owner deploy, browser verification, Fly schedule and spend continuity pending.

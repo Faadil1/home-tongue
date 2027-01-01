@@ -8,6 +8,9 @@ from . import core, domain
 ROOT=Path(__file__).parent/'static'
 DB=Path(os.environ.get('HT_DB','data/home-tongue.sqlite'))
 MAX_AUDIO=2_000_000
+NARRATION_RATE=24000
+NARRATION_MAX_SECONDS=40
+NARRATION_ATTEMPTS=2
 MAX_DAILY_AUDIO=50
 MAX_SESSIONS=200
 
@@ -19,6 +22,7 @@ def db():
     CREATE TABLE IF NOT EXISTS clips(id TEXT PRIMARY KEY,session TEXT NOT NULL,data BLOB NOT NULL,transcript TEXT NOT NULL,FOREIGN KEY(session) REFERENCES sessions(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS audio_usage(day TEXT PRIMARY KEY, count INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS demo_narration(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
+    CREATE TABLE IF NOT EXISTS demo_narration_pcm(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
     ''');return c
 
 def load(c,sid):
@@ -98,11 +102,26 @@ def transcribe(data):
     a=result['results']['channels'][0]['alternatives'][0]
     return {'transcript':str(a['transcript'])[:4000],'confidence':float(a.get('confidence',0)),'request_id':str(result['metadata']['request_id'])[:100],'duration':result['metadata'].get('duration')}
 
+def narration_wav(pcm, rate=NARRATION_RATE):
+    # Provider returns a bounded mono signed little-endian PCM stream. Write a
+    # complete WAV header ourselves, rather than trusting streaming RIFF sizes.
+    if rate!=NARRATION_RATE or len(pcm)%2 or not rate//2<=len(pcm)<=rate*2*NARRATION_MAX_SECONDS:
+        raise ValueError('Invalid narration PCM length or sample rate')
+    output=io.BytesIO()
+    with wave.open(output,'wb') as w:
+        w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate);w.writeframes(pcm)
+    return output.getvalue()
+
 def synthesize_demo():
-    req=urllib.request.Request(gateway()+'/v1/speak?model=aura-2-thalia-en&encoding=linear16&container=wav&mip_opt_out=true',data=json.dumps({'text':core.WELCOME_TEXT}).encode(),headers={'Content-Type':'application/json'},method='POST')
-    with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r:data=r.read(MAX_AUDIO+1)
-    validate_wave(data)
-    return data
+    req=urllib.request.Request(gateway()+'/v1/speak?model=aura-2-thalia-en&encoding=linear16&container=none&sample_rate=24000&mip_opt_out=true',data=json.dumps({'text':core.WELCOME_TEXT}).encode(),headers={'Content-Type':'application/json'},method='POST')
+    with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r:
+        if r.headers.get_content_type()!='audio/l16':
+            raise ValueError('Unexpected narration response audio format')
+        rate=r.headers.get_param('rate')
+        if rate is not None and rate!=str(NARRATION_RATE):
+            raise ValueError('Unexpected narration sample rate')
+        pcm=r.read(NARRATION_RATE*2*NARRATION_MAX_SECONDS+1)
+    return narration_wav(pcm)
 
 def demo_allowed(s):
     r=core.active(s)
@@ -142,14 +161,20 @@ class Handler(BaseHTTPRequestHandler):
             c.execute('BEGIN IMMEDIATE');s,csrf=load(c,sid)
             if not hmac.compare_digest(self.headers.get('X-HT-CSRF',''),csrf):return self.send({'error':'Invalid session authorization'},403)
             if not demo_allowed(s):raise ValueError('Only the original fictional welcome instruction can be narrated')
-            row=c.execute('SELECT * FROM demo_narration WHERE id=1').fetchone()
+            old=c.execute('SELECT data FROM demo_narration WHERE id=1').fetchone()
+            if old and old['data']:return self.send(bytes(old['data']),typ='audio/wav')
+            row=c.execute('SELECT * FROM demo_narration_pcm WHERE id=1').fetchone()
             if row and row['data']:return self.send(bytes(row['data']),typ='audio/wav')
-            if row and (row['attempts']>=3 or core.now()-row['last']<60):raise ValueError('Narration unavailable or already being prepared; use device voice')
-            c.execute('INSERT INTO demo_narration VALUES(1,1,?,NULL) ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,last=excluded.last',(core.now(),));c.commit()
+            if row and (row['attempts']>=NARRATION_ATTEMPTS or core.now()-row['last']<60):raise ValueError('Narration unavailable or already being prepared; use device voice')
+            c.execute('INSERT INTO demo_narration_pcm VALUES(1,1,?,NULL) ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,last=excluded.last',(core.now(),));c.commit()
         try:data=synthesize_demo()
-        except Exception:return self.send({'error':'Demo narration unavailable; use device voice'},503)
+        except Exception as e:
+            # Non-sensitive diagnostic only; no audio, text, tokens or URLs.
+            import sys
+            print('Narration failure:',type(e).__name__,getattr(e,'code',''),file=sys.stderr,flush=True)
+            return self.send({'error':'Demo narration unavailable; use device voice'},503)
         with db() as c:
-            c.execute('UPDATE demo_narration SET data=? WHERE id=1',(data,));c.commit()
+            c.execute('UPDATE demo_narration_pcm SET data=? WHERE id=1',(data,));c.commit()
             s,_=load(c,sid)
             if not demo_allowed(s):raise ValueError('Source changed while preparing narration')
         return self.send(data,typ='audio/wav')
@@ -227,3 +252,4 @@ if __name__=='__main__':
     else:
         with db():pass
         ThreadingHTTPServer(('0.0.0.0',a.port),Handler).serve_forever()
+

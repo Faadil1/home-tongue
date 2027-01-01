@@ -26,3 +26,9 @@ Owner approved continuation after private screenshots. New default fictional hos
 
 ## R7 — transfer contrast (2027-01-01 EST)
 - Owner reports live R6.1 natural voice works (9-second playback screenshot). R7 introduces genuinely unseen affected/unchanged pair, scoped current-version evidence, case-first UX and visible agent queue. 17 product tests PASS; JS/shell and template smoke PASS; actual Chromium binary unavailable. One-shot worker qualification script provided; no production/public promotion or new provider calls. Owner deploy, browser verification, Fly schedule and spend continuity pending.
+
+## HT-R11 — the cloth (2027-01-01 UTC)
+- Isolated branch `review/ht-r11-creative-leap` from `aaadce4`. The dashboard is replaced by one cloth: fold, stitch, unfold, pull. HT-R10 is kept at `/classic` on the same data. `state_schema` stays 5.
+- Engine: gaps survive a correction and can be answered by her (`answer_gap`); `ask_me`; learner may pick a square; runs counted once; cloth chest; only the contributor side can withdraw; private notes stay off her link; news since the last visit is counted by position, not by a ten-minute gap.
+- Independent reviews before and after, evidence, tests and limits: `docs/HT-R11-CREATIVE-LEAP.md`.
+- Not done here: no deployment, merge, PR, submission, paid call or provider call. Live Deepgram voice, a real Fly schedule firing this build, and the spend cap remain owner-verified gates.

@@ -293,7 +293,7 @@ def away(s,since):
     for i,r in enumerate(s.get('receipts',[])):
         if (i>=n[0] if n else r['at']>since):out.append({'at':r['at'],'kind':r['kind'],'source':r['source']})
     for i,e in enumerate(s.get('events',[])):
-        if (i>=n[1] if n else e['at']>since) and e['kind'] in ('correction','question_answered','teachback_review','gap_answered') and e.get('via')!='demo':out.append({'at':e['at'],'kind':e['kind'],'source':e.get('via','desk')})
+        if (i>=n[1] if n else e['at']>since) and e['kind'] in ('correction','question_answered','teachback_review','gap_answered') and e.get('via')!='demo':out.append({'at':e['at'],'kind':e['kind'],'source':e.get('via','desk'),**({'item':e['item']} if e.get('item') else {})})
     return sorted(out,key=lambda x:x['at'])[-8:]
 
 def revoke(s):

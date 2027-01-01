@@ -94,3 +94,73 @@ It is deterministic. There is no language model.
 - One agent run that does two things counts as one run. R10 counted it twice.
 - The preview of the next squares now matches what is really prepared. A new test caught it naming the wrong one.
 - A chest: several cloths per browser. Session ids stay in an HttpOnly cookie and never reach the page.
+- She alone can withdraw. R10 let the learner's side do it.
+- The learner may pick any unproven square. The agent's own suggestion is put back, not lost.
+- Notes a learner keeps for themselves are no longer sent to the contributor's link.
+- News since the last visit is counted by position, not by a ten-minute gap, so it can't be missed.
+
+## 5. Original assets
+
+| Asset | Made how |
+|---|---|
+| The cloth, weave, patterns, pots, chalk, stitches, patches, spools, needle | Drawn thread by thread in `app/static/cloth.js` (Canvas). No image files, no generated images |
+| Clay wall and window light | Procedural, same file |
+| Icon and brand mark | Hand-written SVG in `index.html` |
+| Plucked thread and wooden knock | Synthesised in the browser (Web Audio). No samples |
+| Caprasimo, Sofia Sans Condensed | SIL Open Font License, bundled from the `@fontsource` packages; licences in `app/static/fonts/` |
+
+No paid creative tool was used.
+@@REVIEW@@
+## 7. Checks
+
+```sh
+python3 -m unittest discover -s tests -v          # product
+(cd experiments && python3 -m unittest test_engine -v)
+node tests/e2e/r11.js                             # real Chromium, throwaway database
+node docs/r11/record.js http://localhost:8080/ out   # re-record the evidence, on a fresh database
+```
+
+@@RESULTS@@
+
+**Evidence** in `docs/r11/evidence/`: numbered stills and a normal-speed recording for desktop (1280×800) and mobile (390×844), made by `record.js` on a fresh database with pointer drags. In the recording Chromium has no Deepgram connection.
+
+## 8. Judge journey, about 80 seconds
+
+| Time | Do | Say |
+|---|---|---|
+| 0:00 | Landing | "Nana won't always be here to ask. This cloth is how she cooks rice. Every square is a different kitchen." |
+| 0:07 | *Sew your first square*; drag the bone thread on | "I work out what she'd do. It holds." |
+| 0:17 | *Nana Rose has something to add*, play her voice | "Then she remembers something: thin pot, high flame." |
+| 0:28 | *Take up her needle*; fold **rice**, fold **batch** | "She didn't mention the rice or the batch. So they don't matter. Fold them away." |
+| 0:38 | Touch thin + high | "Four layers. One stitch." Let it unfold in silence |
+| 0:46 | Pull the thread through | "Nothing is saved until she pulls. Four changed. Twelve didn't move." |
+| 0:54 | *Back to your side*; sew the two marked squares | "What I'd proved there came loose. The agent picked one square inside her change and one right beside it, to see if I know where it stops." |
+| 1:08 | *Try something she never said*: pot, neither, "a rice cooker" | "She never said. It won't guess. It asks her." |
+| 1:16 | Turn it over | "And every answer hangs from a knot: who said it, and when." |
+
+If asked "where is the agent?": *See what the agent did*. Chalk, never thread; scheduled and by-hand runs are told apart.
+
+## 9. Deploy and roll back (owner only)
+
+Nothing was deployed. The existing script does it, from a clean checkout of this branch:
+
+```sh
+./scripts/preview.sh
+```
+
+It keeps the Sprite URL authenticated, and checks the running revision and `state_schema` 5. It changes no spending setting; the **$0.75 Fly limit** is untouched. Provider calls are as in R10: narration only for the fixed demo sentences, cached, two attempts per sentence; microphone clips capped per session and per day.
+
+Roll back at three depths:
+
+1. **Nobody redeploys:** open `/classic`. Same server, same data, R10 interface.
+2. **Redeploy R10:** `git checkout aaadce4 && ./scripts/preview.sh`. Sessions stay readable: R11 only adds optional fields. R10 won't show patches or labels.
+3. **Code:** this work is only on `review/ht-r11-creative-leap`; the baseline branch wasn't touched.
+
+## 10. Not proven
+
+- No real learner or elder has used this. Every review here is by an AI agent in a browser, not a person.
+- Not heard: the live Deepgram voice, and the microphone path against Deepgram. Both are unchanged from R10 and need the Sprite.
+- Not seen: Fly's scheduler firing this build. The `cron` command was run by the tests.
+- No screen reader was used. Names, roles, focus and live text were checked through the browser.
+- Not tested in Safari or Firefox, or on a real phone.
+- Whether any of this helps someone learn is not validated.

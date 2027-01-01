@@ -100,7 +100,7 @@ def apply(s,action,p,c,sid,who='learner'):
     if action=='review':
         t=next((x for x in s['teachbacks'] if x['id']==p.get('id') and x['status']=='AWAITING_CONTRIBUTOR'),None)
         if s['revoked'] or not t or p.get('approved') is not True or p.get('decision') not in ('APPROVED','NEEDS_ADJUSTMENT'):raise ValueError('Explicit review required')
-        t['status']=p['decision'];t['review_note']=str(p.get('note',''))[:500];core.event(s,'teachback_review',item=t['id'],via=via);return t
+        t['status']=p['decision'];t['review_via']=via;t['review_note']=str(p.get('note',''))[:500];core.event(s,'teachback_review',item=t['id'],via=via);return t
     if action=='revoke':
         if p.get('confirmed') is not True:raise ValueError('Confirm withdrawal')
         core.revoke(s);c.execute('DELETE FROM clips WHERE session=?',(sid,));c.execute('DELETE FROM desks WHERE session=?',(sid,));return {'revoked':True}

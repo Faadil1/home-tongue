@@ -12,7 +12,7 @@ start)
   if fly sprites automations get "$SPRITE" "$NAME" >/dev/null 2>&1; then
     fly sprites automations update "$SPRITE" "$NAME" --cron "$CRON"; fly sprites automations resume "$SPRITE" "$NAME"
   else
-    fly sprites automations create "$SPRITE" "$NAME" --cron "$CRON" --timezone UTC --exec --after sleep_if_woken --timeout 60s -- /bin/sh -c "cd $DIR && HT_DB=$DIR/data/home-tongue.sqlite python3 -m app.server cron"
+    fly sprites automations create "$SPRITE" "$NAME" --cron "$CRON" --timezone UTC --exec --after sleep_if_woken --timeout 60s -- /bin/sh -c "cd $DIR && HT_DB=$DIR/data/home-tongue.sqlite python3 -m app.server cron --scheduled"
   fi
   printf '\nClose the page and leave it alone. In about 6 minutes: scripts/qualify-worker.sh check\n' ;;
 check)

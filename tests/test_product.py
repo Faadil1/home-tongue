@@ -302,6 +302,28 @@ class HTTPTests(unittest.TestCase):
     self.assertEqual(c.execute('SELECT count(*) FROM sessions').fetchone()[0],keep)
     old=c.execute('SELECT id FROM sessions LIMIT 1').fetchone()[0];c.execute('UPDATE sessions SET touched=? WHERE id=?',(core.now()-7200,old));server.room(c)
     self.assertIsNone(c.execute('SELECT id FROM sessions WHERE id=?',(old,)).fetchone());self.assertEqual(c.execute('SELECT count(*) FROM sessions').fetchone()[0],keep-1)
+ def test_untouched_cloths_make_room_before_anyone_who_practised(self):
+  with server.db() as c:
+   sid=c.execute('SELECT id FROM sessions ORDER BY touched DESC LIMIT 1').fetchone()[0];me=self.mission()
+  self.post('attempt',mission=me['id'],response='FOLD',why='',desk=None);self.newclient().open(self.url+'/api/state').read()
+  with server.db() as c:
+   c.execute('UPDATE sessions SET touched=?',(core.now()-300,));n=c.execute('SELECT count(*) FROM sessions').fetchone()[0]
+   with patch.object(server,'MAX_SESSIONS',n):server.room(c)
+   self.assertLess(c.execute('SELECT count(*) FROM sessions').fetchone()[0],n);c.commit()
+  self.assertTrue(any(not a.get('seed') for a in self.get()['state']['attempts']))
+ def test_slow_sender_never_holds_the_database(self):
+  import socket,time as tm
+  ck='; '.join(f'{k.name}={k.value}' for k in self.jar) if hasattr(self,'jar') else 'ht='+'a'*64
+  h=self.url.split('//')[1].split(':');k=socket.create_connection((h[0],int(h[1])));k.sendall(f'POST /api/action HTTP/1.1\r\nHost: x\r\nCookie: {ck}\r\nX-HT-CSRF: {self.csrf}\r\nContent-Length: 20000\r\n\r\n{{'.encode());tm.sleep(.3)
+  a=tm.time();self.post('manual_tick',desk=None);self.assertLess(tm.time()-a,3);k.close()
+ def test_odd_characters_and_bad_bodies_do_not_break_a_cloth(self):
+  self.post('flag_gap',desk=None,context={'rice':'old','pot':'other','flame':'high','batch':'small'},label='\ud800 pan');self.assertEqual(len(self.get()['state']['gaps']),1)
+  r=urllib.request.Request(self.url+'/api/action',data=b'[]',headers={'X-HT-CSRF':self.csrf,'Content-Type':'application/json'});self.assertEqual(self.status(self.client.open,r),400)
+ def test_she_is_not_asked_again_what_she_could_not_say(self):
+  seen=[]
+  for _ in range(3):
+   x=self.post('ask_me')['state'];q=[q for q in x['questions'] if q['status']=='PENDING'][0];seen.append(core.canonical(q['context']));self.post('answer_question',question=q['id'],answer='UNKNOWN',approved=True)
+  self.assertEqual(len(set(seen)),3)
  def test_keepsake_is_demo_fiction_and_never_part_of_a_rule(self):
   s=self.get()['state'];self.assertIn('keepsake',s);self.assertNotIn('three Sundays',json.dumps(s['versions']));self.assertIsNone(domain.spoken('anything else'))
   self.post('revoke',confirmed=True);self.assertNotIn('keepsake',self.get()['state'])
@@ -320,11 +342,14 @@ class HTTPTests(unittest.TestCase):
   sp=importlib.util.spec_from_file_location('vw',pathlib.Path(__file__).parents[1]/'scripts'/'verify_worker.py');m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m)
   base=m.t('2027-01-01T20:00:00Z');fly={'automation':{'last_scheduled_at':'2027-01-01T20:00:00Z','last_triggered_at':'2027-01-01T20:00:03Z','last_finished_at':'2027-01-01T20:00:09Z','last_exit_code':0,'last_error':None}}
   run={'id':'a'*32,'started':int(base)+5,'finished':int(base)+6,'source':'cron_exec','revision':'r1','cloths':1,'questions':1,'squares':0};app={'cloths_with_duplicate_work':0,'runs':[run]}
-  good=lambda f,a,**k:all(ok for ok,_ in m.verdict(f,a,'r1')[0]);A=fly['automation']
+  good=lambda f,a:{x for x,_ in m.verdict(f,a,'r1')[0]}=={'PASS'};A=fly['automation']
   self.assertTrue(good(fly,app))
   self.assertFalse(good({'automation':{**A,'last_scheduled_at':None}},app))                              # only ever run by hand
   self.assertFalse(good({'automation':{**A,'last_triggered_at':'2027-01-01T20:31:00Z','last_finished_at':'2027-01-01T20:31:09Z'}},{**app,'runs':[{**run,'started':int(base)+1862,'finished':int(base)+1863}]})) # pressed later
   self.assertFalse(good(fly,{**app,'runs':[]}));self.assertFalse(good(fly,{**app,'runs':[{**run,'source':'manual_cli'}]}));self.assertFalse(good(fly,{**app,'runs':[{**run,'revision':'old'}]}))
+  again={**run,'id':'b'*32,'started':int(base)+62,'finished':int(base)+63};pressed={'automation':{**A,'last_triggered_at':'2027-01-01T20:01:00.123456789Z','last_finished_at':'2027-01-01T20:01:09Z'}}
+  self.assertFalse(good(pressed,{**app,'runs':[again]}));self.assertFalse(good(pressed,{**app,'runs':[again,run]}))                    # pressed a minute after it was due
+  self.assertIn('UNSURE',{x for x,_ in m.verdict(pressed,{**app,'runs':[again]},'r1')[0]})
   self.assertFalse(good({'automation':{**A,'last_exit_code':1}},app));self.assertFalse(good(fly,{**app,'cloths_with_duplicate_work':1}))
  def test_static_assets_and_r10_fallback(self):
   def get(p):

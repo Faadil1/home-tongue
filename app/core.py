@@ -217,7 +217,8 @@ COSTS=[1+(c['paper']=='stiff')+(c['shape']=='long')*2 for c in CONTEXTS]
 def select(s):
     d=profile(s);cs=domain.contexts(d);axes=list(d['axes']);costs=[1+int(c[axes[0]]==d['axes'][axes[0]][1])+2*int(c[axes[2]]==d['axes'][axes[2]][1]) for c in cs]
     hs=[h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]
-    remaining=[i for i in range(len(cs)) if str(i) not in s['observations']]
+    skip=[q['context'] for q in s['questions'] if q['status']=='ANSWERED' and q['answer']=='UNKNOWN']+[x['context'] for x in s.get('disputed',[]) if not x.get('inferred')] # she couldn't say, or already said it differs: don't ask again
+    remaining=[i for i in range(len(cs)) if str(i) not in s['observations'] and cs[i] not in skip]
     if len(hs)<2:return None,len(hs)
     count=0
     @lru_cache(None)
@@ -401,11 +402,13 @@ def keepsake(s):return not s['revoked'] and bool(s['versions']) and profile(s)['
 
 def public(s,viewer='learner'):
     out=copy.deepcopy(s);out.pop('requests',None);out.pop('seen_n',None)
-    if viewer=='desk':out['teachbacks']=[t for t in out['teachbacks'] if t['status']!='SELF_PRACTICE'] # kept by the learner, for the learner
+    if viewer=='desk':out['teachbacks']=[t for t in out['teachbacks'] if t['status']!='SELF_PRACTICE'];[a.pop('why',None) for a in out['attempts']] # kept by the learner, for the learner
     out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
     d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.setdefault('disputed',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s)
+    for v in out['versions']:
+        if not v.get('revoked') and rule_digest(v)!=v['hash']:v['body']=[] # the page can't repeat what no longer matches its fingerprint
     if keepsake(s):out['keepsake']=domain.KEEPSAKE
     return out
 

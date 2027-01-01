@@ -814,7 +814,7 @@ const Cloth = (() => {
     endHint() { if (foldAnim?.hint) { foldAnim = null; redraw(); } },
     pierce(i, n, each) { if (reduce.matches) return Promise.resolve(); return new Promise(done => { prick = { i, n, each, done, t0: performance.now(), at: 0 }; kick(); }); },
     /* 0 slack, 1 tight, null no thread in hand. `to` is where the thread leaves the cloth, in screen pixels */
-    tension(v, to) { tensT = null; tens = v; if (to) tail = [(to.x - stage.x - stage.w / 2) / cam.s + cam.x, (to.y - stage.y - stage.h / 2) / cam.s + cam.y]; else if (to === null) tail = null; redraw(); },
+    tension(v, to) { const was = tensT; tensT = null; was?.done(); tens = v; if (to) tail = [(to.x - stage.x - stage.w / 2) / cam.s + cam.x, (to.y - stage.y - stage.h / 2) / cam.s + cam.y]; else if (to === null) tail = null; redraw(); },
     draw(to, dur, each, end) { if (reduce.matches || tens === null) { tens = end ? null : to; redraw(); return Promise.resolve(); } return new Promise(done => { const was = tensT; tensT = { a: tens, b: to, t0: performance.now(), dur, each, end, done }; was?.done(); kick(); }); },
     get tens() { return tens; },
     turn(b) { back = b; redraw(); },

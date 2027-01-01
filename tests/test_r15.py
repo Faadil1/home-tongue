@@ -55,6 +55,18 @@ class PatchEngine(unittest.TestCase):
         core.answer_gap(s,g['id'],'new note',True,'demo','SCORE',2)
         self.assertEqual(core.patch_answer_for(s,g['context'],g['label']),'SCORE')
         core.revoke(s);self.assertEqual(s['gaps'],[]);self.assertIsNone(core.prepare_patch(s,'cron_exec'))
+    def test_patch_taken_back_leaves_the_question_and_forgets_the_learning(self):
+        s=core.initial(domain.RICE);g=gap(s,domain.RICE)
+        with self.assertRaises(ValueError):core.unsew_gap(s,g['id'],True)
+        core.answer_gap(s,g['id'],'note',True,'demo','FOLD',1,'a'*32)
+        p=core.prepare_patch(s,'cron_exec')['practice']['id'];core.attempt_patch(s,g['id'],p,'FOLD')
+        with self.assertRaises(ValueError):core.unsew_gap(s,g['id'],False)
+        self.assertEqual(core.unsew_gap(s,g['id'],True),'a'*32)
+        self.assertEqual(core.patch_answer_for(s,g['context'],g['label']),core.ASK)
+        self.assertEqual(core.patch_summary(s),{'approved':0,'supported':0,'pending':None,'available':0})
+        self.assertIsNone(core.prepare_patch(s,'cron_exec'));self.assertFalse({'answer','practice','patch_attempts'}&set(s['gaps'][0]))
+        core.answer_gap(s,g['id'],'again',True,'demo','SCORE',1)
+        self.assertEqual(core.patch_answer_for(s,g['context'],g['label']),'SCORE')
     def test_legacy_note_only_and_casefold_duplicate(self):
         s=core.initial(domain.RICE);g=gap(s,domain.RICE)
         self.assertEqual(core.flag_gap(s,g['context'],'  FICTIONAL third VALUE ')['id'],g['id'])
@@ -135,3 +147,19 @@ class PatchHTTP(unittest.TestCase):
         self.assertEqual(self.get()['state']['patches']['supported'],1)
         self.assertEqual(self.status(self.post,'attempt_patch',desk=None,gap=gid,practice=mid,response='REVERSE'),400)
         self.post('revoke',confirmed=True,desk=tok);self.assertEqual(self.get()['state']['gaps'],[])
+
+class R16TakeBack(unittest.TestCase):
+    setUp=test_product.HTTPTests.setUp;tearDown=test_product.HTTPTests.tearDown
+    get=test_product.HTTPTests.get;post=test_product.HTTPTests.post;status=test_product.HTTPTests.status;newclient=test_product.HTTPTests.newclient
+    def test_only_a_contributor_takes_a_patch_back_and_its_recording_goes(self):
+        ctx={'rice':'old','pot':'other','flame':'high','batch':'small'}
+        gid=self.post('flag_gap',desk=None,context=ctx,label='clay pot')['result']['id']
+        self.post('answer_gap',gap=gid,note='Fictional example',decision='REVERSE',version=1,approved=True)
+        with server.db() as c:
+            row=c.execute('SELECT id,state FROM sessions').fetchone();s=json.loads(row['state']);g=s['gaps'][0]
+            g['answer']['media']='a'*32;g['answer']['fingerprint']=core.patch_hash(g)
+            c.execute('INSERT INTO clips VALUES(?,?,?,?)',('a'*32,row['id'],b'RIFF','x'));c.execute('UPDATE sessions SET state=? WHERE id=?',(json.dumps(s),row['id']));c.commit()
+        self.assertEqual(self.status(self.post,'unsew_gap',desk=None,gap=gid,approved=True),403)
+        self.post('unsew_gap',gap=gid,approved=True)
+        self.assertEqual(self.get()['state']['patches']['approved'],0)
+        with server.db() as c:self.assertEqual(c.execute('SELECT count(*) FROM clips').fetchone()[0],0)

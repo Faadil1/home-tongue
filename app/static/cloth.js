@@ -533,7 +533,7 @@ const Cloth = (() => {
 
   function drawPatches(g) {
     patches.forEach((p, n) => {
-      const b = patchBox(n), k = 'p' + !!p.answer + n + ':' + !!p.playable + ':' + !!p.historical + ':' + !!p.patch_attempts?.some(a=>a.supported);
+      const b = patchBox(n), k = 'p' + !!p.answer + n + ':' + (p.label || '') + ':' + !!p.playable + ':' + !!p.historical + ':' + !!p.patch_attempts?.some(a=>a.supported);
       let s = cache.get(k);
       if (!s) {
         s = mk(b.w * SP, b.h * SP);
@@ -548,19 +548,44 @@ const Cloth = (() => {
           chalkLine(q, [...arc(w / 2, h * .38, 38, 36, -3.1, 1.2, 18), [w / 2 + 2, h * .62]], 9, 1, 12);
           chalkLine(q, [[w / 2, h * .74], [w / 2 + 5, h * .75]], 12, 1, 13);
         }
-        if (p.playable) {
-          q.strokeStyle=p.patch_attempts?.some(a=>a.supported)?'#285a40':'#9f2c24';q.lineWidth=7;q.beginPath();
-          q.moveTo(w*.32,h*.5);q.lineTo(w*.46,h*.65);q.lineTo(w*.7,h*.27);q.stroke();
-        } else if (p.historical) chalkLine(q,[[w*.28,h*.3],[w*.72,h*.7]],9,1,5);
+        if (p.answer) {
+          patchName(q, p.label, w, h);
+          if (p.patch_attempts?.some(a => a.supported)) { q.setLineDash([]); q.strokeStyle = '#e9b23b'; q.lineWidth = 26; q.strokeRect(13, 13, w - 26, h - 26); }
+        }
+        if (p.historical) chalkLine(q, [[w * .12, h * .18], [w * .88, h * .82]], 12, 1, 5);
         cache.set(k, s);
       }
-      if (p.answer) {
-        g.save(); g.shadowColor = 'rgba(42,16,4,.5)'; g.shadowBlur = 14 * dpr; g.shadowOffsetY = 6 * dpr;
-        g.drawImage(s, b.x, b.y, b.w, b.h); g.restore();
-      } else g.drawImage(s, b.x, b.y, b.w, b.h);
+      if (!p.answer) return g.drawImage(s, b.x, b.y, b.w, b.h);
+      const t = sewing?.n === n ? Math.min(1, (performance.now() - sewing.t0) / sewing.dur) : 1, lift = 1 - ease(Math.min(1, t / .35)), seam = ease(Math.max(0, (t - .3) / .7));
+      g.save(); g.translate(b.x + b.w / 2, b.y + b.h / 2); g.scale(1 + lift * .45, 1 + lift * .45); g.rotate(lift * .12);
+      g.shadowColor = 'rgba(42,16,4,.55)'; g.shadowBlur = (14 + lift * 40) * dpr; g.shadowOffsetY = (6 + lift * 22) * dpr;
+      g.drawImage(s, -b.w / 2, -b.h / 2, b.w, b.h);
+      if (t < 1 && t > .3) { // the red thread going round it, and the needle at its head
+        const P = [[-b.w / 2, -b.h / 2], [b.w / 2, -b.h / 2], [b.w / 2, b.h / 2], [-b.w / 2, b.h / 2], [-b.w / 2, -b.h / 2]], L = 2 * (b.w + b.h);
+        let left = seam * L, head = P[0]; g.shadowColor = 'transparent'; g.strokeStyle = '#e6422e'; g.lineWidth = 2.4; g.lineCap = 'round'; g.beginPath(); g.moveTo(...P[0]);
+        for (let i = 1; i < 5 && left > 0; i++) { const [x0, y0] = P[i - 1], [x1, y1] = P[i], l = Math.hypot(x1 - x0, y1 - y0), f = Math.min(1, left / l); head = [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f]; g.lineTo(...head); left -= l; }
+        g.stroke(); g.fillStyle = '#fff'; g.beginPath(); g.arc(...head, 2.6, 0, 7); g.fill();
+      }
+      g.restore();
     });
   }
-  const patchBox = n => portrait ? { x: n * 46 + 1, y: patches[n]?.answer ? TH - 2 : TH + FR + 3, w: 42, h: 30 } : { x: patches[n]?.answer ? TW - 3 : TW + 5, y: n * 44 + 2, w: 46, h: 38 };
+  const patchBox = n => {
+    const k = Math.max(2, patches.length), a = patches[n]?.answer;
+    if (portrait) { const w = Math.min(84, (TW - 4) / k - 4); return { x: n * (w + 4) + 2, y: a ? TH - 3 : TH + FR + 3, w, h: a ? 44 : 32 }; }
+    const h = Math.min(54, TH / k - 4); return { x: a ? TW - 4 : TW + 5, y: n * (h + 5) + 3, w: a ? 72 : 46, h: a ? h : Math.min(38, h) };
+  };
+  /* the condition she never covered, written on the patch in the hand of the card */
+  function patchName(q, text, w, h) {
+    const words = String(text || '').split(/\s+/), lines = []; let size = Math.min(132, h * .34);
+    q.font = `${size}px Hand, cursive`;
+    for (const t of words) { const l = lines.length && lines[lines.length - 1] + ' ' + t; if (l && q.measureText(l).width < w * .78) lines[lines.length - 1] = l; else lines.push(t); }
+    const shown = lines.slice(0, 2), widest = Math.max(...shown.map(l => q.measureText(l).width));
+    if (widest > w * .8) size *= w * .8 / widest;
+    q.font = `${size}px Hand, cursive`; q.textAlign = 'center'; q.textBaseline = 'middle';
+    q.fillStyle = 'rgba(248,238,214,.93)'; const H2 = size * 1.08 * shown.length + size * .3; q.fillRect(w * .07, h / 2 - H2 / 2, w * .86, H2);
+    q.fillStyle = '#1c295a'; shown.forEach((l, i) => q.fillText(l, w / 2, h / 2 + (i - (shown.length - 1) / 2) * size * 1.02));
+  }
+  let sewing = null;
 
   function drawBack(g) {
     // Full cloth back WITH matching top & bottom knotted fringe!
@@ -658,6 +683,7 @@ const Cloth = (() => {
       if (t >= 1) { const d = f.done; foldAnim = null; d(); dirty = true; }
     } else { drawFlat(cx, now); drawPatches(cx); }
     if (cells.some(c => c.anim)) more = true;
+    if (sewing) { if (now - sewing.t0 >= sewing.dur) { sewing = null; dirty = true; } else more = true; }
     if (tensT) { const t = Math.min(1, (now - tensT.t0) / tensT.dur); tens = tensT.a + (tensT.b - tensT.a) * ease(t); more = true; tensT.each?.(tens); if (t >= 1) { const d = tensT; tensT = null; if (d.end) tens = null; d.done(); dirty = true; } }
     else if (tens !== null && tens < .98 && !reduce.matches && cells.some(c => c.cross)) more = true;
 
@@ -770,8 +796,10 @@ const Cloth = (() => {
       cells = m.cells.map((c, i) => ({ ...c, i, anim: cells[i]?.anim || null }));
       for (const k2 of [...cache.keys()]) if (k2[0] === 'p') cache.delete(k2);
       patches = m.patches || []; hem = !!m.hem; redraw();
+      if (patches.length) document.fonts?.load('40px Hand').then(() => { for (const k2 of [...cache.keys()]) if (k2[0] === 'p') cache.delete(k2); redraw(); });
     },
     cell: i => cells[i],
+    sewPatch(n) { if (reduce.matches) return redraw(); sewing = { n, t0: performance.now(), dur: 2200 }; kick(); },
     update(i, p) { Object.assign(cells[i], p); redraw(); },
     get folds() { return folded(); },
     reps: () => vis.r.flatMap(r => vis.c.map(c => at(r, c))),

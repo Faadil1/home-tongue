@@ -358,6 +358,14 @@ def answer_gap(s,gid,note,approved,via='demo',decision=None,version=None,media=N
         g.pop('practice',None);g.pop('patch_attempts',None)
     event(s,'gap_answered',gap=gid,via=via);return g
 
+def unsew_gap(s,gid,approved,via='demo'):
+    """The contributor takes a patch back. The question stays open; nothing learned from it is kept."""
+    if s['revoked'] or approved is not True:raise ValueError('Active contributor approval required')
+    g=next((g for g in s.get('gaps',[]) if g['id']==gid and g.get('answer')),None)
+    if not g:raise ValueError('There is nothing sewn there to take back')
+    media=g.pop('answer').get('media');g.pop('practice',None);g.pop('patch_attempts',None)
+    event(s,'gap_unsewn',gap=gid,via=via);return media
+
 def exact_gap(s,g):
     d=profile(s);ctx=g['context'];name=g.get('label','')
     unknown=[k for k in d['axes'] if ctx.get(k)=='other']

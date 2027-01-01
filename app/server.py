@@ -18,7 +18,7 @@ UNUSED=10
 VOICE='aura-2-athena-en' # Deepgram lists it as mature, calm, for storytelling
 OLD_VOICE='aura-2-thalia-en' # the earlier welcome sentence keeps the voice it was cached with
 SCHEMA=5
-CONTRIB={'correct','answer_question','review','answer_gap','ask_me','revoke','same_after_all'}
+CONTRIB={'correct','answer_question','review','answer_gap','unsew_gap','ask_me','revoke','same_after_all'}
 DESK_ALLOWED=CONTRIB|{'boundary'}
 MAX_DESKS=3
 CHEST=6
@@ -97,6 +97,10 @@ def apply(s,action,p,c,sid,who='learner'):
         if clip and (who!='demo' or not c.execute('SELECT 1 FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone()):
             raise ValueError('Invalid source recording')
         return core.answer_gap(s,p.get('gap'),p.get('note'),p.get('approved'),via,p.get('decision'),p.get('version'),clip)
+    if action=='unsew_gap':
+        clip=core.unsew_gap(s,p.get('gap'),p.get('approved'),via)
+        if clip:c.execute('DELETE FROM clips WHERE id=? AND session=?',(clip,sid))
+        return {'gap':p.get('gap')}
     if action=='prepare_patch':
         if who!='learner':raise PermissionError('Learner practice only')
         g=core.patch_pending(s) or core.prepare_patch(s,'manual_ui')

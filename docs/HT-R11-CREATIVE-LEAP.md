@@ -165,7 +165,7 @@ Last full run, on the code in this commit:
 | Product: rules, agent, HTTP, security, spending limits | 43 of 43 |
 | Question solver experiments | 5 of 5 |
 | Browser scenarios, including keyboard only, private link, 7 screen sizes from 320 to 1920 wide, and R10 at `/classic` | 13 of 13 |
-| Text contrast, sampled behind the letters on 5 screens at two sizes | at least 4.5:1 |
+| Text contrast, sampled behind the letters on 5 screens at two sizes | 4.5:1 or better on at least 95% of sampled pixels behind every text |
 
 **Evidence** in `docs/r11/evidence/`: numbered stills and a normal-speed recording for desktop (1280×800) and mobile (390×844), made by `record.js` on a fresh database with pointer drags. `before-r10-*` is the old landing page. `agent-*` shows the agent's question, a disputed square and an inferred one. There was no Deepgram connection, so Nana isn't heard.
 

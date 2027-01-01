@@ -64,7 +64,7 @@ def learning(s):
 def transfer_plan(s,old,new):
     """Pick two genuinely unseen cases with different current answers, one unchanged."""
     seen={canonical(a['context']) for a in s['attempts']}|{canonical(m['context']) for m in s['missions']}
-    cs=[c for c in domain.contexts(profile(s)) if canonical(c) not in seen]
+    cs=[c for c in domain.contexts(profile(s)) if canonical(c) not in seen and not disputed(s,c)]
     changed=[c for c in cs if evaluate(old,c)!=evaluate(new,c)]
     stable=[c for c in cs if evaluate(old,c)==evaluate(new,c)]
     pairs=[(a,b) for a in changed for b in stable if evaluate(new,a)!=evaluate(new,b)]
@@ -78,7 +78,7 @@ def transfer_status(s):
     out=copy.deepcopy(plan)
     for case in out['cases']:
         a=next((a for a in reversed(s['attempts']) if not a.get('seed') and a['version']==plan['version'] and a['context']==case['context']),None)
-        case['status']='NOT_TRIED' if not a else 'SUPPORTED' if a['status']=='SUPPORTED' and a['response']==evaluate(active(s),a['context']) else 'NEEDS_PRACTICE'
+        case['status']='DISPUTED' if disputed(s,case['context']) else 'NOT_TRIED' if not a else 'SUPPORTED' if a['status']=='SUPPORTED' and a['response']==evaluate(active(s),a['context']) else 'NEEDS_PRACTICE'
     out['supported']=sum(c['status']=='SUPPORTED' for c in out['cases'])
     return out
 
@@ -89,7 +89,7 @@ def mission(s,preferred=None):
     if pending:return pending
     seen={canonical(a['context']) for a in s['attempts']} | {canonical(m['context']) for m in s['missions']}
     old=s['versions'][-2] if len(s['versions'])>1 else None
-    axes=profile(s)['axes'];cs=domain.contexts(profile(s))
+    axes=profile(s)['axes'];cs=[c for c in domain.contexts(profile(s)) if not disputed(s,c)]
     recent=next((a for a in reversed(s['attempts']) if not a.get('seed')),None)
     missed=recent is not None and (recent['status']!='SUPPORTED' or recent['response']!=evaluate(r,recent['context']))
     options=[c for c in cs if canonical(c) not in seen]
@@ -102,7 +102,7 @@ def mission(s,preferred=None):
     purpose='NEW_CASE'
     plan=transfer_status(s)
     target=next((c for c in plan['cases'] if c['status']=='NOT_TRIED' and c['context'] in options),None) if plan else None
-    retry=next((c for c in plan['cases'] if c['status']=='NEEDS_PRACTICE' and sum(m['version']==r['version'] and m['context']==c['context'] for m in s['missions'])<3),None) if plan else None
+    retry=next((c for c in plan['cases'] if c['status']=='NEEDS_PRACTICE' and c['context'] in cs and sum(m['version']==r['version'] and m['context']==c['context'] for m in s['missions'])<3),None) if plan else None
     if target:
         ctx=target['context'];purpose='CORRECTION_TRANSFER' if target['role']=='CHANGED' else 'CONTRAST_CONTROL'
     elif retry:
@@ -124,10 +124,17 @@ def mission(s,preferred=None):
     m={'id':uid(),'context':ctx,'version':r['version'],'expected':evaluate(r,ctx),'status':'PENDING','bridge':purpose=='CORRECTION_TRANSFER','purpose':purpose}
     s['missions'].append(m);return m
 
+def disputed(s,ctx):
+    """She said this square is different but not how. Until a correction reaches it, nobody may answer for her there."""
+    return any(x['context']==ctx for x in s.get('disputed',[]))
+
+def answer_for(s,ctx): return 'ASK' if disputed(s,ctx) else evaluate(active(s),ctx)
+
 def choose(s,ctx):
     """The learner picks the square. The agent's unanswered suggestion is put back, not counted as met."""
     r=active(s)
     if not r or not valid(ctx,profile(s)):raise ValueError('Pick a square on the cloth')
+    if disputed(s,ctx):raise ValueError('She says this one is different, and has not said how yet')
     a=next((a for a in reversed(s['attempts']) if not a.get('seed') and a['context']==ctx),None)
     if a and a['status']=='SUPPORTED' and a['response']==evaluate(r,ctx):raise ValueError('That one already holds')
     m=next((m for m in s['missions'] if m['status']=='PENDING'),None)
@@ -144,6 +151,7 @@ def attempt(s, mid, response, why):
     if response not in profile(s)['actions']:raise ValueError('Unknown response')
     r=active(s); m=next((x for x in s['missions'] if x['id']==mid and x['status']=='PENDING'),None)
     if not r or not m or m['version']!=r['version']:raise ValueError('This mission is no longer current')
+    if disputed(s,m['context']):raise ValueError('She says this one is different, and has not said how yet')
     expected=evaluate(r,m['context']); m['status']='DONE'
     a={'id':uid(),'context':m['context'],'response':response,'expected':expected,'status':'SUPPORTED' if response==expected else 'NEEDS_REVIEW','version':r['version'],'seed':False,'why':why[:800]}
     s['attempts'].append(a);event(s,'attempt',attempt=a['id']);return a
@@ -161,6 +169,7 @@ def correct(s, condition, answer, note, approved, media=None, via='demo'):
     affected=[c for c in cs if evaluate(old,c)!=evaluate(new,c)]
     if not affected:raise ValueError('The correction does not change any decision')
     s['versions'].append(new)
+    s['disputed']=[x for x in s.get('disputed',[]) if x['context'] not in affected]
     for a in s['attempts']:
         if a['status']=='SUPPORTED' and evaluate(new,a['context'])!=a['expected']:a['status']='REVIEW_REQUIRED'
     for m in s['missions']:
@@ -259,7 +268,14 @@ def respond(s,qid,answer,approved,via='demo'):
     q=next((x for x in s['questions'] if x['id']==qid and x['status']=='PENDING'),None)
     if not q or not active(s) or q['version']!=active(s)['version'] or not approved or answer not in ('YES','NO','UNKNOWN'):raise ValueError('Current question and approval required')
     q['status']='ANSWERED';q['answer']=answer
-    if answer!='UNKNOWN':s['observations'][str(q['index'])]=answer
+    if answer!='UNKNOWN':
+        s['observations'][str(q['index'])]=answer;ctx=q['context']
+        s['disputed']=[x for x in s.get('disputed',[]) if x['context']!=ctx]
+        if answer=='YES':
+            s['disputed'].append({'context':dict(ctx),'at':now(),'via':via,'version':q['version']})
+            s['missions']=[m for m in s['missions'] if not (m['status']=='PENDING' and m['context']==ctx)]
+            for a in s['attempts']:
+                if a['context']==ctx and a['status']=='SUPPORTED':a['status']='REVIEW_REQUIRED'
     else:s['questions_enabled']=False
     s['due']=now()+86400;event(s,'question_answered',question=qid,answer=answer,via=via)
 
@@ -307,7 +323,7 @@ def revoke(s):
     for a in s['attempts']:a['context']={}
     for m in s['missions']:m['context']={}
     for q in s['questions']:q['context']={}
-    s.pop('transfer',None);s.pop('seen_n',None);s['gaps']=[];s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
+    s.pop('transfer',None);s.pop('seen_n',None);s['gaps']=[];s['disputed']=[];s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
 
 def agent_brief(s):
     """Honest, deterministic agent status & next-question recommendation computed from real state."""
@@ -368,5 +384,5 @@ def public(s,viewer='learner'):
     out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
-    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s);return out
+    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.setdefault('disputed',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s);return out
 

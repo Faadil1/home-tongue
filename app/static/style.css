@@ -124,3 +124,6 @@ body[data-scene=square] #say{gap:11px}
 @media (max-width:359px){nav button{padding:0 6px;font-size:15px}#top{padding:0 2px 0 6px}}
 @media (min-width:640px) and (max-aspect-ratio:1/1){body{font-size:22px}.small{font-size:20px}nav button,.brand{font-size:20px}.brand span{display:inline}h1{font-size:54px}h2{font-size:42px}.facts,.quote{font-size:28px}.go{font-size:22px}#say{padding-left:48px;padding-right:48px}}
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+
+.view{font-size:15px;font-weight:700;letter-spacing:.01em;border-left:5px solid var(--red);padding-left:9px;margin:0}
+textarea{field-sizing:content;max-height:190px}#match{align-items:flex-start}.cond.head{font-size:15px}[hidden]{display:none!important}

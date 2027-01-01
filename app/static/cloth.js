@@ -148,6 +148,7 @@ const Cloth = (() => {
     if (kind === 'ok' || kind === 'loose') running(g, w, h, kind === 'loose', i);
     if (kind === 'cross') crosses(g, w, h);
     if (kind === 'plan') chalkLine(g, [[22, 50], [22, 22], [56, 22]], 6, .8, i), chalkLine(g, [[w - 56, h - 22], [w - 22, h - 22], [w - 22, h - 50]], 6, .8, i);
+    if (kind === 'trace' || kind === 'doubt') { const d = kind === 'doubt', e = w * .07, r = rnd(i + 9); g.lineCap = 'round'; for (const [o, col] of d ? [[4, 'rgba(5,8,30,.55)'], [0, '#ff5a43']] : [[0, 'rgba(226,70,50,.62)']]) { g.strokeStyle = col; g.lineWidth = d ? 9 : 5; g.setLineDash(d ? [34, 26] : [10, 14]); g.beginPath(); g.rect(e + o, e + o, w - 2 * e, h - 2 * e); g.stroke(); } g.setLineDash([]); } // basting: different here, not yet how. Dots: her change, waiting for the learner
     if (kind === 'ask') { chalkLine(g, arc(w / 2, h / 2, w * .44, h * .45, -.4, 6.2), 7, .95, 4); g.fillStyle = 'rgba(14,21,51,.78)'; g.beginPath(); g.arc(w * .84, h * .2, 52, 0, 7); g.fill(); chalkLine(g, [...arc(w * .84, h * .17, 22, 22, -3.1, 1.2, 16), [w * .84 + 2, h * .17 + 42]], 7, 1, 6); chalkLine(g, [[w * .84 + 1, h * .17 + 56], [w * .84 + 4, h * .17 + 58]], 9, 1, 7); }
     if (kind === 'ticks') { const n = extra; g.fillStyle = 'rgba(14,21,51,.72)'; if (n) g.fillRect(w / 2 - 20 - n * 17, h - 92, 40 + n * 34, 72); for (let j = 0; j < n; j++) chalkLine(g, [[w / 2 + (j - (n - 1) / 2) * 34 + 5, h - 80], [w / 2 + (j - (n - 1) / 2) * 34 - 5, h - 34]], 6, 1, j); }
     cache.set(k, c); return c;
@@ -169,7 +170,7 @@ const Cloth = (() => {
     }
     draw(sprite(sp));
     if (partial) { if (c.cross) draw(overlay('cross', 0)); return; }
-    if (c.cross) draw(overlay('cross', 0)); if (c.sash) draw(overlay(c.sash, c.i)); if (c.plan) draw(overlay('plan', c.i)); if (c.ask) draw(overlay('ask', c.i)); if (c.ticks) draw(overlay('ticks', 0, c.ticks));
+    if (c.doubt) draw(overlay('doubt', 0)); else if (c.trace) draw(overlay('trace', 0)); if (c.cross) draw(overlay('cross', 0)); if (c.sash) draw(overlay(c.sash, c.i)); if (c.plan) draw(overlay('plan', c.i)); if (c.ask) draw(overlay('ask', c.i)); if (c.ticks) draw(overlay('ticks', 0, c.ticks));
     if (c.dim) { g.fillStyle = 'rgba(13,19,48,.55)'; g.fillRect(x, y, W, H); }
     if (c.hot) { g.strokeStyle = '#fff3d6'; g.lineWidth = 1; g.strokeRect(x - .8, y - .8, W + 1.6, H + 1.6); }
   }

@@ -107,6 +107,19 @@ class CoreTests(unittest.TestCase):
 
 class AgentTests(unittest.TestCase):
  """The chalk: what the agent shows must be the same thing it computes, and none of it may become an answer."""
+ def test_a_disputed_square_has_no_answer_until_a_correction_reaches_it(self):
+  s=core.initial();core.request_question(s);core.tick(s,'manual_ui');q=next(q for q in s['questions'] if q['status']=='PENDING');ctx=q['context']
+  before=core.active(s)['hash'];core.respond(s,q['id'],'YES',True)
+  self.assertEqual(core.active(s)['hash'],before);self.assertEqual(core.answer_for(s,ctx),'ASK')
+  with self.assertRaises(ValueError):core.choose(s,ctx)
+  for _ in range(60):
+   m=core.mission(s)
+   if not m:break
+   self.assertNotEqual(m['context'],ctx);core.attempt(s,m['id'],core.evaluate(core.active(s),m['context']),'')
+  self.assertFalse(any(a['context']==ctx and a['status']=='SUPPORTED' for a in s['attempts']))
+  elsewhere=next(c for c in domain.contexts(core.profile(s)) if all(c[k]!=ctx[k] for k in ctx))
+  core.correct(s,elsewhere,'REVERSE','x',True);self.assertTrue(core.disputed(s,ctx))
+  core.correct(s,ctx,'REVERSE','x',True);self.assertFalse(core.disputed(s,ctx));self.assertEqual(core.answer_for(s,ctx),'REVERSE')
  def test_hypothesis_rules_match_the_solver(self):
   s=core.initial(domain.RICE);self.assertEqual(len(core.hypothesis_rules(s)),24);self.assertEqual(len(core.hypotheses(domain.RICE)),24)
   for a in ('NO','YES','NO'):

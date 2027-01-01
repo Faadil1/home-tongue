@@ -83,7 +83,7 @@ def apply(s,action,p,c,sid,who='learner'):
             if not r:raise ValueError('Invalid audio source')
             media=clip
         return core.correct(s,p['condition'],p['answer'],str(p['note']),p.get('approved') is True,media,via)
-    if action=='boundary':return {'result':core.evaluate(core.active(s),p.get('context',{}))}
+    if action=='boundary':return {'result':core.answer_for(s,p.get('context',{}))}
     if action=='request_question':return core.request_question(s)
     if action=='manual_tick':return {'queued':core.tick(s,'manual_ui')}
     if action=='answer_question':return core.respond(s,p['question'],p['answer'],p.get('approved') is True,via)

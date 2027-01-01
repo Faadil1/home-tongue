@@ -276,7 +276,9 @@ class HTTPTests(unittest.TestCase):
   def get(p):
    r=self.client.open(self.url+p);return r.read(),r.headers
   html,h=get('/');html=html.decode();js=(get('/app.js')[0]+get('/cloth.js')[0]).decode();css=get('/style.css')[0].decode()
-  for x in ('/app.js?r11','/cloth.js?r11','/style.css?r11','class="skip"','aria-live="polite"'):self.assertIn(x,html)
+  for x in ('/app.js?r12','/cloth.js?r12','/style.css?r12','class="skip"','aria-live="polite"','b-diamond'):self.assertIn(x,html)
+  for x in ('cloth-key','agent-note','drawFringe','drawFoldedStack','dyeBath'):self.assertIn(x,js)
+  for x in ('.cloth-key','.agent-note','body[data-scene=square] #turner'):self.assertIn(x,css)
   for bad in (' style=','onclick=','http://','https://'):
    self.assertNotIn(bad,html.replace("xmlns='http://www.w3.org/2000/svg'",''));self.assertNotIn(bad,js)
   self.assertIn("default-src 'self'",h['Content-Security-Policy']);self.assertNotIn('unsafe',h['Content-Security-Policy'])

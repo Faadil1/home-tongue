@@ -287,6 +287,7 @@ class Handler(BaseHTTPRequestHandler):
                 if s['revoked']:raise ValueError('Source withdrawn while audio was processing')
                 clip=core.uid();c.execute('INSERT INTO clips VALUES(?,?,?,?)',(clip,sid,data,result['transcript']));c.commit()
             return self.send({'id':clip,**result,'gateway':'live','local_duration':duration})
+        except json.JSONDecodeError:self.send({'error':'Malformed request'},400)
         except Exception as e:self.handle_error(e)
 
 def scheduled(source):

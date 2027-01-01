@@ -1,29 +1,29 @@
-# Home Tongue — Living Knowledge Engine
+# Home Tongue
 
-**Don't just preserve knowledge. Make it transferable.**
+**Nana won't always be there to ask.** Every family recipe hides an "it depends" that lives in one person's head. Home Tongue keeps a *versioned notebook* of what a person has approved, lets you cook their recipe in situations they never described, and turns each correction into a visible, selective change: only the affected kitchens flip, everything else keeps its evidence.
 
-A personal agent for applying and retransmitting one contributor's conditional know-how. A human-approved correction selectively invalidates prior evidence, prepares a novel challenge, and lets the agent choose a focused follow-up question by expected effort. Built for Fly.io Hack-mas 2026.
+Built for Fly.io Hack-mas 2026. The demo recipe (Nana Rose's Sunday rice) and all sample history are **fictional**.
 
-## Try locally
-Python 3.10+; no additional dependencies.
-
+## Try it (no dependencies beyond Python 3.9+)
 ```sh
-python3 -m app.server serve --port 8080
+python3 -m app.server serve --port 8080   # open http://localhost:8080
 ```
-Open http://localhost:8080. Fictional paper-parcel practice only, no real family data. The text path works locally; Deepgram needs an authorized Sprite. Browser/native playback is synthetic sample speech. No cultural or pronunciation scoring.
+One tap answers the first pot. Follow the invitations: Nana's voice note → approve → "4 of 16 kitchens now cook differently" → two new pots → pass it on. Open **Nana's private link** (Nana's desk → "get her private link") in another browser to approve as a separate person.
 
-## What to test
-Practice → attempt → Workshop → approve a condition correction → Living memory → new case → ask outside scope → Handoff teach-back and contributor review. Worker chooses a question without activating any inferred rule. The manual UI run is labeled separately from an actual scheduled worker.
+## What is real vs. fictional
+| Real code | Fictional / fixture | Needs a Sprite |
+|---|---|---|
+| Versioned, hashed notebook; contributor approval with provenance; selective invalidation; contrast pair; abstention; gap queue; question selector; saved sessions; private desk links | Nana Rose, her recipe, 2 sample past cooks, prepared voice note | Natural voice (Deepgram Aura via connector), microphone transcription (Deepgram Nova), scheduled worker |
 
+Locally, voice falls back to your device voice or text and "Run now" is logged as a *manual* run. It is never labelled scheduled. No runtime LLM; no cultural, taste or pronunciation scoring; learning efficacy is unvalidated.
+
+## Checks
 ```sh
 python3 -m unittest discover -s tests -v
 (cd experiments && python3 -m unittest test_engine -v)
 node --check app/static/app.js
 ```
+Browser journeys (need `playwright-core` and Chrome): `tests/e2e/`.
 
-## Status and evidence
-- Q0 infrastructure: owner-provided live Sprite, Deepgram and scheduled-exec evidence ([Q0](docs/Q0-RUNTIME.md)).
-- Product candidate: local tests passed; browser and real product runtime qualification pending. No public demo claim yet.
-- [PRD](docs/PRD.md) · [Build, limitations and authenticated preview](docs/BUILD-R4.md) · [State](docs/STATE.md) · [Experiments](experiments/README.md).
-
-No tokens in code. No runtime LLM. The product is a fixture-only hackathon sandbox, not production-ready heritage storage. Provider access and public promotion require separate verification. Synthetic experimental effort is not measured human time; learning efficacy and demand remain unvalidated.
+## Docs
+[Transformation review](docs/TRANSFORMATION-REVIEW.md) · [PRD](docs/PRD.md) · [State](docs/STATE.md) · [Earlier rescue review](docs/INDEPENDENT-REVIEW.md) · [Experiments](experiments/README.md)

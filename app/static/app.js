@@ -5,7 +5,7 @@ const TOKEN = (location.pathname.match(/^\/nana\/([A-Za-z0-9_-]{20,64})$/) || []
 const CONTRIB = new Set(['correct', 'answer_question', 'review']);
 let state, csrf, away = null, tab = 'cook', sheet = null, busy = false, last = null;
 let mapSel = null, probe = {}, probeOut = null, audioId = null, recorder = null, recTimer = null;
-let player = null, playerURL = null, aiBlocked = {}, voiceNote = '';
+let sheetOpener = null, player = null, playerURL = null, aiBlocked = {}, voiceNote = '';
 
 const $ = s => document.querySelector(s);
 const E = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -52,7 +52,9 @@ function accept(x) {
 async function load() {
   const r = await fetch('/api/state?schema=5', { cache: 'no-store', headers: TOKEN ? { 'X-HT-Desk': TOKEN } : {} });
   const x = await r.json(); if (!r.ok) throw Error(x.error || 'Could not open the kitchen');
-  accept(x); if (x.away) away = x.away; render();
+  accept(x); if (x.away) away = x.away;
+  if (!last && !pending()) { const a = [...state.attempts].reverse().find(y => !y.seed); if (a && a.version === active().version) last = { attempt: a }; }
+  render();
 }
 async function post(action, p = {}) {
   if (busy) return undefined;
@@ -221,10 +223,10 @@ function changedBanner() {
   const v = active().version;
   if (v < 2 || state.attempts.some(a => !a.seed && a.version === v)) return '';
   const n = cells().filter(changed).length, total = cells().length;
-  const old = state.attempts.filter(a => a.status === 'REVIEW_REQUIRED').length, ok = state.attempts.filter(a => a.status === 'SUPPORTED').length;
+  const old = state.attempts.filter(a => a.status === 'REVIEW_REQUIRED').length, ok = state.attempts.filter(a => a.status === 'SUPPORTED').length, smp = state.attempts.filter(a => a.seed).length;
   return `<section class="card reveal"><div class="flip">Page ${v}</div>
     <h2><span class="big">${n}</span> of ${total} kitchens now cook differently.</h2>
-    <p>${E(persona())} turned the page. Everything else stays exactly as it was — including ${ok} of your earlier cooks that still stand. <b>${old}</b> earlier cook${old === 1 ? '' : 's'} need${old === 1 ? 's' : ''} another look, because ${old === 1 ? 'its' : 'their'} answer changed.</p>
+    <p>${E(persona())} turned the page. Everything else stays exactly as it was — including ${ok} earlier cook${ok === 1 ? '' : 's'} that still stand. <b>${old}</b> need${old === 1 ? 's' : ''} another look because the answer changed. (${smp} of these ${state.attempts.length} are labelled sample history.)</p>
     <p class="muted">Next: two pots you haven’t cooked — one the new page touches, one right beside it that it leaves alone.</p></section>`;
 }
 function caseCard() {
@@ -269,7 +271,7 @@ function passOn() {
   return `<section class="card"><h2>Pass it on</h2><p class="muted">Explain ${E(persona())}’s idea to a cousin in a sentence or two. Words, not a quiz.</p>
     <textarea id="teach" maxlength="1000" rows="3" placeholder="${isRice() ? 'Old rice is thirsty, but in a thin pot on a high flame…' : 'In my own words…'}"></textarea>${micUI('teach')}
     <div class="btn-row"><button type="button" class="btn ghost" data-act="teach" data-review="0">Keep for myself</button><button type="button" class="btn" data-act="teach" data-review="1">Ask ${E(persona())} to check</button></div>
-    ${tb.length ? `<ul class="lines">${tb.map(t => `<li><span class="dot ${t.status === 'APPROVED' ? 'on' : ''}"></span>“${E(t.text.slice(0, 90))}${t.text.length > 90 ? '…' : ''}” — <i>${E(st[t.status] || t.status)}</i>${t.review_note ? ` · ${E(t.review_note)}` : ''}</li>`).join('')}</ul>` : ''}</section>`;
+    ${tb.length ? `<ul class="lines">${tb.map(t => `<li><span class="dot ${t.status === 'APPROVED' ? 'on' : ''}"></span>“${E(t.text.slice(0, 90))}${t.text.length > 90 ? '…' : ''}” <i>(${E(st[t.status] || t.status)})</i>${t.review_note ? ` · ${E(t.review_note)}` : ''}</li>`).join('')}</ul>` : ''}</section>`;
 }
 function probeCard() {
   const axes = Object.keys(state.axes), done = axes.every(k => probe[k]);
@@ -283,7 +285,7 @@ function cook() {
   return `${awayCard()}${intro ? `<section class="hero"><p class="eyebrow">A fictional recipe, a real problem</p>
     <h1>${E(persona())} won’t always be there to ask.</h1>
     <p class="lede">Every family recipe hides an “it depends” that lives in one person’s head. Cook hers — and watch the notebook learn what she’d say.</p></section>` : `<div class="crumb">${E(state.domain.title)} · page ${active().version}</div>`}
-    ${changedBanner()}${caseCard()}${twoPots()}${notebookCard()}${map()}${agentCard()}${passOn()}${probeCard()}`;
+    ${changedBanner()}${caseCard()}${twoPots()}${notebookCard()}${probeCard()}${map()}${agentCard()}${passOn()}`;
 }
 
 /* ---------- Notebook ---------- */
@@ -348,9 +350,9 @@ function openSheet(kind) {
   sheet = kind; const el = $('#sheet');
   if (kind === 'desk') el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">${E(persona())}’s desk</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">${deskHTML()}</div>`;
   else el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">More</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">${moreHTML()}</div>`;
-  el.hidden = false; $('#sheet-back').hidden = false; document.body.classList.add('locked'); el.querySelector('.x').focus(); previewCorrection();
+  sheetOpener = document.activeElement; el.hidden = false; $('#sheet-back').hidden = false; document.body.classList.add('locked'); $('#main').inert = true; document.querySelector('.top').inert = true; el.querySelector('.x').focus(); previewCorrection();
 }
-function closeSheet() { sheet = null; $('#sheet').hidden = true; $('#sheet-back').hidden = true; document.body.classList.remove('locked'); stopAudio(); }
+function closeSheet() { const was = sheet; sheet = null; $('#sheet').hidden = true; $('#sheet-back').hidden = true; document.body.classList.remove('locked'); $('#main').inert = false; document.querySelector('.top').inert = false; stopAudio(); if (was) (sheetOpener?.isConnected ? sheetOpener : $(was === 'desk' ? '#desk-btn' : '#more-btn')).focus(); }
 function moreHTML() {
   return `<section class="deskcard"><h3>What’s real in this demo</h3><ul class="plain">
    <li><b>Fictional:</b> ${E(persona())}, her recipe, the two sample cooks in your history, and the prepared voice note. Nobody’s family is represented.</li>
@@ -390,7 +392,7 @@ document.addEventListener('click', async e => {
   const t = e.target;
   const g = t.closest('[data-go]'); if (g) { e.preventDefault(); return go(g.dataset.go); }
   const ch = t.closest('.choice');
-  if (ch) { const m = pending(); if (!m) return; const x = await post('attempt', { mission: m.id, response: ch.dataset.answer, why: '' }); if (x) { last = { attempt: x }; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); } return; }
+  if (ch) { const m = pending(); if (!m) return; const x = await post('attempt', { mission: m.id, response: ch.dataset.answer, why: '' }); if (x) { last = { attempt: x }; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); const f = $('.feedback'); if (f) { f.tabIndex = -1; f.focus({ preventScroll: true }); } } return; }
   const cl = t.closest('[data-cell]'); if (cl) { mapSel = mapSel === cl.dataset.cell ? null : cl.dataset.cell; return render(); }
   const pr = t.closest('[data-probe]');
   if (pr) { probe[pr.dataset.probe] = pr.dataset.v; probeOut = null;
@@ -426,7 +428,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => { if (e.target.closest('#sheet, .desk-inline')) previewCorrection(); });
 document.addEventListener('change', e => { if (e.target.closest('#sheet, .desk-inline')) previewCorrection(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) closeSheet(); if (e.key === 'Tab' && sheet) { const f = [...$('#sheet').querySelectorAll('button,input,select,textarea,a[href]')].filter(x => !x.disabled && x.offsetParent); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } } });
 $('#desk-btn').addEventListener('click', () => openSheet('desk'));
 $('#more-btn').addEventListener('click', () => openSheet('more'));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if ((h === 'cook' || h === 'book') && h !== tab) go(h); });

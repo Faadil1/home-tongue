@@ -364,7 +364,7 @@ class HTTPTests(unittest.TestCase):
   def get(p):
    r=self.client.open(self.url+p);return r.read(),r.headers
   html,h=get('/');html=html.decode();js=(get('/app.js')[0]+get('/cloth.js')[0]).decode();css=get('/style.css')[0].decode()
-  for x in ('/app.js?r13','/cloth.js?r13','/style.css?r13','class="skip"','aria-live="polite"','b-diamond'):self.assertIn(x,html)
+  for x in ('/app.js?r15','/cloth.js?r15','/style.css?r15','class="skip"','aria-live="polite"','b-diamond'):self.assertIn(x,html)
   for x in ('cloth-key','agent-note','drawFringe','drawFoldedStack','dyeBath'):self.assertIn(x,js)
   for x in ('.cloth-key','.agent-note','body[data-scene=square] #turner'):self.assertIn(x,css)
   for bad in (' style=','onclick=','http://','https://'):
@@ -468,3 +468,4 @@ class HTTPTests(unittest.TestCase):
    c.execute('INSERT INTO demo_narration_pcm VALUES(1,1,?,?)',(core.now(),b'legacy-audio'))
 
 if __name__=='__main__':unittest.main()
+

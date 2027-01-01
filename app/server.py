@@ -92,7 +92,18 @@ def apply(s,action,p,c,sid,who='learner'):
         if c.execute('SELECT count(*) FROM desks WHERE session=?',(sid,)).fetchone()[0]>=MAX_DESKS:raise ValueError('Three desk links are already open')
         tok=secrets.token_urlsafe(24);c.execute('INSERT INTO desks VALUES(?,?,?)',(desk_hash(tok),sid,core.now()));core.event(s,'desk_link_created');return {'token':tok}
     if action=='flag_gap':return core.flag_gap(s,p.get('context',{}),p.get('label',''))
-    if action=='answer_gap':return core.answer_gap(s,p.get('gap'),p.get('note'),p.get('approved'),via)
+    if action=='answer_gap':
+        clip=p.get('clip')
+        if clip and (who!='demo' or not c.execute('SELECT 1 FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone()):
+            raise ValueError('Invalid source recording')
+        return core.answer_gap(s,p.get('gap'),p.get('note'),p.get('approved'),via,p.get('decision'),p.get('version'),clip)
+    if action=='prepare_patch':
+        if who!='learner':raise PermissionError('Learner practice only')
+        g=core.patch_pending(s) or core.prepare_patch(s,'manual_ui')
+        return {'gap':g['id'] if g else None}
+    if action=='attempt_patch':
+        if who!='learner':raise PermissionError('Learner practice only')
+        return core.attempt_patch(s,p.get('gap'),p.get('practice'),p.get('response'))
     if action=='ask_me':
         # The contributor volunteers for one more question now, instead of waiting for the daily pace.
         core.request_question(s);return {'queued':core.tick(s,'manual_ui')}
@@ -392,7 +403,7 @@ def scheduled(source):
                 if after!=row['state']:
                     ok=c.execute('UPDATE sessions SET state=? WHERE id=? AND state=?',(after,sid,row['state'])).rowcount;c.commit() # the agent's work is not a visit: it doesn't extend a cloth's seven days
                     if not ok:continue # someone sewed meanwhile: look again, never overwrite
-                seen+=1;n+=bool(did);q+=sum(x['kind']=='question_queued' for x in s['receipts'][k:]);m+=sum(x['kind']=='practice_prepared' for x in s['receipts'][k:]);break
+                seen+=1;n+=bool(did);q+=sum(x['kind']=='question_queued' for x in s['receipts'][k:]);m+=sum(x['kind'] in ('practice_prepared','patch_practice_prepared') for x in s['receipts'][k:]);break
         c.execute('UPDATE runs SET finished=?,cloths=?,questions=?,squares=? WHERE id=?',(core.now(),seen,q,m,run));c.execute('DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY started DESC LIMIT 200)')
         c.commit();print(json.dumps({'run':run,'source':source,'queued':n,'questions':q,'squares':m,'cloths':seen,'at':began}))
 
@@ -401,7 +412,7 @@ def receipts():
     with db() as c:
         twice=0
         for row in c.execute('SELECT state FROM sessions').fetchall():
-            s=json.loads(row['state']);twice+=any(sum(x['status']=='PENDING' for x in s[k])>1 for k in ('missions','questions'))
+            s=json.loads(row['state']);twice+=any(sum(x['status']=='PENDING' for x in s[k])>1 for k in ('missions','questions')) or sum(core.patch_active(s,g) and (g.get('practice') or {}).get('status')=='PENDING' for g in s.get('gaps',[]))>1
         print(json.dumps({'state_schema':SCHEMA,'boot':boot(),'now':core.now(),'cloths':c.execute('SELECT count(*) FROM sessions').fetchone()[0],'cloths_with_duplicate_work':twice,
           'audio_today':(c.execute('SELECT count FROM audio_usage WHERE day=?',(time.strftime('%Y-%m-%d',time.gmtime()),)).fetchone() or [0])[0],
           'runs':[dict(r) for r in c.execute('SELECT * FROM runs ORDER BY started DESC LIMIT 20')]},indent=1))
@@ -430,3 +441,4 @@ if __name__=='__main__':
     else:
         with db():pass
         ThreadingHTTPServer(('0.0.0.0',a.port),Handler).serve_forever()
+

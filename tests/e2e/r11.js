@@ -42,6 +42,16 @@ const T = {
     await off('a rice cooker'); await says(p, /Rinse it three times/); await act(p, 'home'); await off('a clay pot'); await says(p, /I won’t guess/); await act(p, 'edge'); await p.fill('#edge-t', 'quite a thin one'); await act(p, 'asked'); await says(p, /Do you mean thin/); await shot(p, 'known'); await act(p, 'known'); await says(p, /She covered that.*just below/); await shot(p, 'told');
     await p.click('[data-go=home]'); await act(p, 'edge'); for (const [r, v] of [[0, 'new'], [2, 'high'], [3, 'small']]) await p.click(`[data-row="${r}"][data-val=${v}]`); await p.click('[data-row="0"][data-val=old]'); await p.click('[data-row="1"][data-val=other]'); await shot(p, 'edge'); await p.fill('#edge-t', 'a rice cooker'); await act(p, 'asked'); await says(p, /I won’t guess/); /* her patch was for new-crop rice, so it isn't stretched to old */ await p.click('[data-go=back]'); await says(p, /Patches.*Rinse it three times/); return p;
   },
+  async 'R15 playable patch is approved and then practised through the real interface'() {
+    const p=await open(); await p.goto(URL); await act(p,'square'); await answer(p); await act(p,'home');
+    await act(p,'edge'); for (const [r,v] of [[0,'new'],[2,'high'],[3,'small']]) await p.click(`[data-row="${r}"][data-val=${v}]`);
+    await p.click('[data-row="1"][data-val=other]');await p.fill('#edge-t','fictional clay pot');await act(p,'asked');await act(p,'flag');await act(p,'gapnana');
+    await p.fill('#gap-t','Fictional instruction: toast the rice first.');await p.selectOption('#gap-decision','REVERSE');await act(p,'patch');await says(p,/Sewn on/);
+    python('-m','app.server','cron','--scheduled');await p.reload();await p.waitForSelector('[data-act=patch-practice]');await act(p,'patch-practice');
+    await says(p,/One more situation/);await p.click('[data-patch-choice=REVERSE]');await says(p,/Your new stitch holds/);
+    assert.equal(await p.evaluate(()=>state.patches.supported),1);assert.equal(await p.evaluate(()=>state.versions.length),1);
+    await p.reload();await p.waitForFunction(()=>state?.patches?.supported===1);return p;
+  },
   async 'questions narrow to one place; the agent points, she decides'() {
     const p = await open(); await p.goto(URL); await act(p, 'square'); await answer(p); await p.evaluate(() => post('correct', { condition: { rice: 'new', batch: 'small' }, answer: 'SCORE', note: 'x', approved: true, version: 1 })); await p.click('[data-go=nana]'); await act(p, 'askme');
     for (let i = 0; i < 12; i++) { await p.waitForSelector('[data-q]'); if (!i) await shot(p, 'question'); const yes = await p.evaluate(() => { const c = queuedQ().context; return c.pot === 'thin' && c.flame === 'high'; }); await p.click(`[data-q=${yes ? 'YES' : 'NO'}]`); await says(p, /exceptions, now|fine/); if (await p.locator('[data-act=free]').count()) break; await act(p, 'askme'); }
@@ -102,3 +112,4 @@ const T = {
     for (let i = 0; i < list.length; i += 3) await Promise.all(list.slice(i, i + 3).map(run)); } finally { await browser?.close(); srv.kill(); fs.rmSync(TMP, { recursive: true, force: true }); }
   console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
 })();
+

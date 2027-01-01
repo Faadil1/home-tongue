@@ -214,10 +214,23 @@ def hypotheses(d=domain.PAPER):
 
 COSTS=[1+(c['paper']=='stiff')+(c['shape']=='long')*2 for c in CONTEXTS]
 
+def learner_focus(s):
+    """Most recent unresolved, real base decision, never seeded history."""
+    r=active(s)
+    if not r:return None
+    seen=set()
+    for a in reversed(s['attempts']):
+        k=canonical(a['context'])
+        if a.get('seed') or k in seen:continue
+        seen.add(k)
+        if valid(a['context'],profile(s)) and (a['status']!='SUPPORTED' or a['response']!=evaluate(r,a['context'])):
+            return a['context']
+    return None
+
 _picked={}
 def select(s):
     """The same answers always lead to the same question, and fresh cloths are all alike: work it out once."""
-    key=canonical([list(profile(s)['axes'].items()),s['observations'],[q['context'] for q in s['questions'] if q['status']=='ANSWERED' and q['answer']=='UNKNOWN'],[x['context'] for x in s.get('disputed',[]) if not x.get('inferred')]])
+    key=canonical([list(profile(s)['axes'].items()),s['observations'],[q['context'] for q in s['questions'] if q['status']=='ANSWERED' and q['answer']=='UNKNOWN'],[x['context'] for x in s.get('disputed',[]) if not x.get('inferred')],learner_focus(s)])
     if key not in _picked:
         if len(_picked)>=2000:_picked.clear()
         _picked[key]=_select(s)
@@ -229,6 +242,8 @@ def _select(s):
     skip=[q['context'] for q in s['questions'] if q['status']=='ANSWERED' and q['answer']=='UNKNOWN']+[x['context'] for x in s.get('disputed',[]) if not x.get('inferred')] # she couldn't say, or already said it differs: don't ask again
     remaining=[i for i in range(len(cs)) if str(i) not in s['observations'] and cs[i] not in skip]
     if len(hs)<2:return None,len(hs)
+    focus=learner_focus(s)
+    distance=lambda i:sum(cs[i][k]!=focus[k] for k in axes) if focus else 0
     count=0
     @lru_cache(None)
     def optimal(ids):
@@ -241,17 +256,18 @@ def _select(s):
             yes=tuple(j for j in ids if hs[j][i]=='YES');no=tuple(j for j in ids if hs[j][i]=='NO')
             if not yes or not no:continue
             cost=costs[i]+(len(yes)*optimal(yes)[0]+len(no)*optimal(no)[0])/len(ids)
-            choices.append((cost,i))
-        return min(choices) if choices else (0.0,None)
+            choices.append((cost,distance(i),i))
+        best=min(choices) if choices else (0.0,0,None)
+        return best[0],best[2]
     def gain(i):
         p=sum(h[i]=='YES' for h in hs)/len(hs)
         return -p*math.log2(p)-(1-p)*math.log2(1-p) if 0<p<1 else 0.0
     mode='exact_expected_effort'
     try:total,i=optimal(tuple(range(len(hs))))
     except OverflowError:
-        mode='bounded_entropy_per_effort';scores=[(-gain(i)/costs[i],i) for i in remaining if gain(i)>0];i=min(scores)[1] if scores else None;total=None
+        mode='bounded_entropy_per_effort';scores=[(-gain(i)/costs[i],distance(i),i) for i in remaining if gain(i)>0];i=min(scores)[2] if scores else None;total=None
     if i is None:return None,len(hs)
-    return {'id':uid(),'index':i,'context':cs[i],'cost':costs[i],'gain':round(gain(i),3),'candidates':len(hs),'policy':mode,'expected_total_effort':round(total,3) if total is not None else None,'status':'PENDING','version':active(s)['version'],'at':now()},len(hs)
+    return {'id':uid(),'index':i,'context':cs[i],'cost':costs[i],'gain':round(gain(i),3),'candidates':len(hs),'policy':mode,'learner_focus':copy.deepcopy(focus),'expected_total_effort':round(total,3) if total is not None else None,'status':'PENDING','version':active(s)['version'],'at':now()},len(hs)
 
 def questions_enabled(s):
     return s.get('questions_enabled',bool(any(a.get('seed') for a in s['attempts'])))
@@ -263,7 +279,7 @@ def request_question(s):
 def tick(s,source,stamp=None):
     if s['revoked'] or not active(s):return False
     stamp=now() if stamp is None else stamp
-    queued=False;run=uid()
+    run=uid();queued=bool(prepare_patch(s,source,stamp,run))
     # Practice does not wait for contributor questions or teach-back approval.
     if not any(m['status']=='PENDING' for m in s['missions']):
         m=mission(s)
@@ -315,20 +331,98 @@ def flag_gap(s,context,label=''):
     clean={k:(context.get(k) if context.get(k) in d['axes'][k] else 'other') for k in d['axes']}
     if all(v!='other' for v in clean.values()):raise ValueError('The notebook already covers this')
     label=' '.join(str(label or '').split())[:60]
-    same=next((g for g in s.setdefault('gaps',[]) if g['context']==clean and g.get('label','')==label),None)
+    same=next((g for g in s.setdefault('gaps',[]) if g['context']==clean and g.get('label','').casefold()==label.casefold()),None)
     if same:return same
     if sum(not g.get('answer') for g in s['gaps'])>=4:raise ValueError('Four questions are already waiting. Let those be answered first')
     if len(s['gaps'])>=24:raise ValueError('This cloth has no room for another patch')
     g={'id':uid(),'context':clean,'label':label,'at':now()};s['gaps'].append(g);event(s,'gap_flagged',gap=g['id']);return g
 
-def answer_gap(s,gid,note,approved,via='demo'):
+def answer_gap(s,gid,note,approved,via='demo',decision=None,version=None,media=None):
     """Her own words about one uncovered situation. Quoted back for that situation only; never generalised into the rule."""
     if s['revoked'] or not active(s) or approved is not True:raise ValueError('Active contributor approval required')
-    g=next((g for g in s.get('gaps',[]) if g['id']==gid and not g.get('answer')),None)
-    if not g:raise ValueError('That question is no longer open')
+    g=next((g for g in s.get('gaps',[]) if g['id']==gid),None)
+    if not g or (g.get('answer') and (decision is None or patch_active(s,g))):raise ValueError('That question is no longer open')
+    if decision is not None:
+        r=active(s)
+        if type(version) is not int or version!=r['version'] or rule_digest(r)!=r['hash']:raise ValueError('Source changed; reload before approving')
+        if not exact_gap(s,g):raise ValueError('Give exactly one new named condition and all other conditions')
+        if decision not in profile(s)['actions'] or decision==ASK:raise ValueError('Choose one specific approved action')
+        # Legacy notes and stale structured patches require a fresh contributor approval.
+
     note=str(note or '').strip()[:500]
     if not note:raise ValueError('Say it in your own words before approving')
-    g['answer']={'note':note,'at':now(),'via':via,'version':active(s)['version']};event(s,'gap_answered',gap=gid,via=via);return g
+    g['answer']={'note':note,'at':now(),'via':via,'version':active(s)['version']}
+    if decision is not None:
+        g['answer'].update(decision=decision,media=media,base_hash=active(s)['hash'])
+        g['answer']['fingerprint']=patch_hash(g)
+        g.pop('practice',None);g.pop('patch_attempts',None)
+    event(s,'gap_answered',gap=gid,via=via);return g
+
+def exact_gap(s,g):
+    d=profile(s);ctx=g['context'];name=g.get('label','')
+    unknown=[k for k in d['axes'] if ctx.get(k)=='other']
+    return (set(ctx)==set(d['axes']) and len(unknown)==1 and bool(name.strip())
+            and all(ctx[k]=='other' or ctx[k] in d['axes'][k] for k in d['axes'])
+            and name.casefold() not in {v.casefold() for v in d['axes'][unknown[0]]}|{'other'}
+            and not any(0xd800<=ord(c)<=0xdfff for c in name))
+
+def patch_hash(g):
+    a=g['answer']
+    return digest({'id':g['id'],'context':g['context'],'label':g['label'],
+                   'approval':{k:v for k,v in a.items() if k!='fingerprint'}})
+
+def patch_active(s,g):
+    r=active(s);a=g.get('answer') or {}
+    return bool(r and r.get('approved') and rule_digest(r)==r['hash'] and exact_gap(s,g)
+                and a.get('decision') in profile(s)['actions'] and a.get('decision')!=ASK
+                and a.get('via') in ('demo','linked_desk') and a.get('version')==r['version'] and a.get('base_hash')==r['hash']
+                and a.get('fingerprint')==patch_hash(g))
+
+def patch_answer_for(s,ctx,name):
+    """Exact scope only; base answer_for retains strict abstention outside the original grid."""
+    if not isinstance(ctx,dict) or not isinstance(name,str):return ASK
+    name=' '.join(name.split()).casefold()
+    matches=[g['answer']['decision'] for g in s.get('gaps',[]) if g['context']==ctx
+             and g.get('label','').casefold()==name and patch_active(s,g)]
+    return matches[0] if len(matches)==1 else ASK
+
+def patch_pending(s):
+    return next((g for g in s.get('gaps',[]) if patch_active(s,g)
+                 and (g.get('practice') or {}).get('status')=='PENDING'),None)
+
+def prepare_patch(s,source,stamp=None,run=None):
+    if patch_pending(s):return None
+    candidates=[g for g in s.get('gaps',[]) if patch_active(s,g)
+                and len(g.get('patch_attempts',[]))<3
+                and not any(a['supported'] for a in g.get('patch_attempts',[]))]
+    if not candidates:return None
+    focus=learner_focus(s)
+    def rank(g):
+        distance=sum(v!='other' and v!=focus.get(k) for k,v in g['context'].items()) if focus else 0
+        return (0 if g.get('patch_attempts') else 1,distance,g['at'],g['id'])
+    g=min(candidates,key=rank);stamp=now() if stamp is None else stamp
+    g['practice']={'id':uid(),'status':'PENDING','fingerprint':g['answer']['fingerprint'],'source':source,'at':stamp}
+    s['receipts'].append({'id':uid(),'run':run or uid(),'at':stamp,'source':source,'kind':'patch_practice_prepared','gap':g['id'],'version':active(s)['version']})
+    event(s,'patch_practice_prepared',gap=g['id']);return g
+
+def attempt_patch(s,gid,mid,response):
+    g=patch_pending(s)
+    if not g or g['id']!=gid or g['practice']['id']!=mid or g['practice']['fingerprint']!=g['answer']['fingerprint']:
+        raise ValueError('This patch is not current')
+    if response not in profile(s)['actions']:raise ValueError('Unknown decision')
+    expected=patch_answer_for(s,g['context'],g['label'])
+    if expected==ASK:raise ValueError('This patch cannot be graded')
+    a={'id':uid(),'response':response,'supported':response==expected,'fingerprint':g['answer']['fingerprint'],'at':now()}
+    g['patch_attempts']=g.get('patch_attempts',[])+[a];g['practice']['status']='DONE'
+    event(s,'patch_attempt',gap=gid,supported=a['supported'])
+    return {**a,'expected':expected}
+
+def patch_summary(s):
+    ready=[g for g in s.get('gaps',[]) if patch_active(s,g)]
+    p=patch_pending(s)
+    return {'approved':len(ready),'supported':sum(any(a['supported'] for a in g.get('patch_attempts',[])) for g in ready),
+            'pending':p['id'] if p else None,'available':sum(len(g.get('patch_attempts',[]))<3 and not any(a['supported'] for a in g.get('patch_attempts',[])) for g in ready)}
+
 
 def mark_seen(s):s['seen_n']=[len(s.get('receipts',[])),len(s.get('events',[]))]
 
@@ -416,8 +510,15 @@ def public(s,viewer='learner'):
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
     d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.setdefault('disputed',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s)
+    out['patches']=patch_summary(s)
+    for g in out['gaps']:
+        original=next(x for x in s.get('gaps',[]) if x['id']==g['id'])
+        g['playable']=patch_active(s,original)
+        if not g['playable'] and g.get('answer',{}).get('decision'):
+            g['historical']=True
     for v in out['versions']:
         if not v.get('revoked') and rule_digest(v)!=v['hash']:v['body']=[] # the page can't repeat what no longer matches its fingerprint
     if keepsake(s):out['keepsake']=domain.KEEPSAKE
     return out
+
 

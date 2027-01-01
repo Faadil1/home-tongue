@@ -533,7 +533,7 @@ const Cloth = (() => {
 
   function drawPatches(g) {
     patches.forEach((p, n) => {
-      const b = patchBox(n), k = 'p' + !!p.answer + n;
+      const b = patchBox(n), k = 'p' + !!p.answer + n + ':' + !!p.playable + ':' + !!p.historical + ':' + !!p.patch_attempts?.some(a=>a.supported);
       let s = cache.get(k);
       if (!s) {
         s = mk(b.w * SP, b.h * SP);
@@ -548,6 +548,10 @@ const Cloth = (() => {
           chalkLine(q, [...arc(w / 2, h * .38, 38, 36, -3.1, 1.2, 18), [w / 2 + 2, h * .62]], 9, 1, 12);
           chalkLine(q, [[w / 2, h * .74], [w / 2 + 5, h * .75]], 12, 1, 13);
         }
+        if (p.playable) {
+          q.strokeStyle=p.patch_attempts?.some(a=>a.supported)?'#285a40':'#9f2c24';q.lineWidth=7;q.beginPath();
+          q.moveTo(w*.32,h*.5);q.lineTo(w*.46,h*.65);q.lineTo(w*.7,h*.27);q.stroke();
+        } else if (p.historical) chalkLine(q,[[w*.28,h*.3],[w*.72,h*.7]],9,1,5);
         cache.set(k, s);
       }
       if (p.answer) {
@@ -851,3 +855,4 @@ const Cloth = (() => {
     redraw
   };
 })();
+

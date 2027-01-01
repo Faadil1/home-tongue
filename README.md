@@ -8,7 +8,7 @@ Built for Fly.io Hack-mas 2026. The demo recipe (Nana Rose's Sunday rice) and al
 ```sh
 python3 -m app.server serve --port 8080   # open http://localhost:8080
 ```
-Sew the first square, then follow Nana Rose: hear what she remembers, fold away what she didn't mention, stitch, unfold, pull the thread to approve. Go back to your side, sew the two squares the change was tested on, and try something she never said. To approve as a separate person, open Nana's side, choose *Send her a private link*, and use it in another browser.
+Sew the first square, then follow Nana Rose: hear what she remembers, fold away what she didn't mention, stitch, unfold, pull the thread to approve. Go back to your side, sew the two squares the change was tested on, and ask about a kitchen she never covered. To approve as a separate person, open Nana's side, choose *Send her a private link*, and use it in another browser.
 
 The previous interface (HT-R10) still runs on the same data at `/classic`.
 

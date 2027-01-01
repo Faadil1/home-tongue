@@ -58,7 +58,7 @@ def learning(s):
     r=active(s);by={}
     for a in s['attempts']:
         if not a.get('seed'):by[canonical(a['context'])]=a
-    supported=sum(bool(r) and a['status']=='SUPPORTED' and a['response']==evaluate(r,a['context']) for a in by.values())
+    supported=sum(bool(r) and a['status']=='SUPPORTED' and not disputed(s,a['context']) and a['response']==evaluate(r,a['context']) for a in by.values())
     return {'supported':supported,'attempted':len(by),'total':len(domain.contexts(profile(s))),'needs_practice':len(by)-supported,'pending_review':sum(t['status']=='AWAITING_CONTRIBUTOR' for t in s['teachbacks']),'pending_question':any(q['status']=='PENDING' for q in s['questions'])}
 
 def transfer_plan(s,old,new):
@@ -134,7 +134,7 @@ def choose(s,ctx):
     """The learner picks the square. The agent's unanswered suggestion is put back, not counted as met."""
     r=active(s)
     if not r or not valid(ctx,profile(s)):raise ValueError('Pick a square on the cloth')
-    if disputed(s,ctx):raise ValueError('She says this one is different, and has not said how yet')
+    if disputed(s,ctx):raise ValueError('This square may be different, and nobody has said how yet')
     a=next((a for a in reversed(s['attempts']) if not a.get('seed') and a['context']==ctx),None)
     if a and a['status']=='SUPPORTED' and a['response']==evaluate(r,ctx):raise ValueError('That one already holds')
     m=next((m for m in s['missions'] if m['status']=='PENDING'),None)
@@ -151,7 +151,7 @@ def attempt(s, mid, response, why):
     if response not in profile(s)['actions']:raise ValueError('Unknown response')
     r=active(s); m=next((x for x in s['missions'] if x['id']==mid and x['status']=='PENDING'),None)
     if not r or not m or m['version']!=r['version']:raise ValueError('This mission is no longer current')
-    if disputed(s,m['context']):raise ValueError('She says this one is different, and has not said how yet')
+    if disputed(s,m['context']):raise ValueError('This square may be different, and nobody has said how yet')
     expected=evaluate(r,m['context']); m['status']='DONE'
     a={'id':uid(),'context':m['context'],'response':response,'expected':expected,'status':'SUPPORTED' if response==expected else 'NEEDS_REVIEW','version':r['version'],'seed':False,'why':why[:800]}
     s['attempts'].append(a);event(s,'attempt',attempt=a['id']);return a
@@ -169,7 +169,7 @@ def correct(s, condition, answer, note, approved, media=None, via='demo'):
     affected=[c for c in cs if evaluate(old,c)!=evaluate(new,c)]
     if not affected:raise ValueError('The correction does not change any decision')
     s['versions'].append(new)
-    s['disputed']=[x for x in s.get('disputed',[]) if x['context'] not in affected]
+    s['disputed']=[x for x in s.get('disputed',[]) if not all(x['context'][k]==v for k,v in condition.items())] # her stitch settles every square it runs through
     for a in s['attempts']:
         if a['status']=='SUPPORTED' and evaluate(new,a['context'])!=a['expected']:a['status']='REVIEW_REQUIRED'
     for m in s['missions']:
@@ -264,10 +264,28 @@ def tick(s,source,stamp=None):
     if not q:s['questions_enabled']=False;return queued
     s['questions'].append(q);s['receipts'].append({'id':uid(),'run':run,'at':stamp,'source':source,'kind':'question_queued','question':q['id'],'version':q['version']});event(s,'question_queued',question=q['id']);return True
 
+def suspect(s,version):
+    """Every pattern still possible reaches these squares too. Inferred, not said: withheld, never marked as her words."""
+    s['disputed']=[x for x in s.get('disputed',[]) if not x.get('inferred')];hs=hypothesis_rules(s)
+    if hs and 'YES' in s['observations'].values():
+        for c in domain.contexts(profile(s)):
+            if not disputed(s,c) and all(all(c[k]==v for k,v in h.items()) for h in hs):s['disputed'].append({'context':dict(c),'at':now(),'version':version,'inferred':True})
+        s['missions']=[m for m in s['missions'] if not (m['status']=='PENDING' and disputed(s,m['context']))]
+
+def same_after_all(s,ctx,approved,via='demo'):
+    """She takes back 'different here'. The approved answer counts again; stitches that came loose stay loose."""
+    x=next((x for x in s.get('disputed',[]) if x['context']==ctx and not x.get('inferred')),None)
+    if not x or not active(s) or approved is not True:raise ValueError('Nothing to take back there')
+    s['disputed'].remove(x);i=str(domain.contexts(profile(s)).index(x['context']))
+    if i in s['observations']:s['observations'][i]='NO'
+    for q in s['questions']:
+        if q['status']=='ANSWERED' and q['context']==ctx and q['answer']=='YES':q.update(answer='NO',via=via,answered_at=now())
+    suspect(s,active(s)['version']);event(s,'question_answered',answer='NO',via=via);return x
+
 def respond(s,qid,answer,approved,via='demo'):
     q=next((x for x in s['questions'] if x['id']==qid and x['status']=='PENDING'),None)
     if not q or not active(s) or q['version']!=active(s)['version'] or not approved or answer not in ('YES','NO','UNKNOWN'):raise ValueError('Current question and approval required')
-    q['status']='ANSWERED';q['answer']=answer
+    q['status']='ANSWERED';q['answer']=answer;q['via']=via;q['answered_at']=now()
     if answer!='UNKNOWN':
         s['observations'][str(q['index'])]=answer;ctx=q['context']
         s['disputed']=[x for x in s.get('disputed',[]) if x['context']!=ctx]
@@ -276,6 +294,7 @@ def respond(s,qid,answer,approved,via='demo'):
             s['missions']=[m for m in s['missions'] if not (m['status']=='PENDING' and m['context']==ctx)]
             for a in s['attempts']:
                 if a['context']==ctx and a['status']=='SUPPORTED':a['status']='REVIEW_REQUIRED'
+        suspect(s,q['version'])
     else:s['questions_enabled']=False
     s['due']=now()+86400;event(s,'question_answered',question=qid,answer=answer,via=via)
 
@@ -334,7 +353,7 @@ def agent_brief(s):
     by={}
     for a in s['attempts']:
         if not a.get('seed'):by[canonical(a['context'])]=a
-    verified=sum(a['status']=='SUPPORTED' and a['response']==evaluate(r,a['context']) for a in by.values())
+    verified=sum(a['status']=='SUPPORTED' and not disputed(s,a['context']) and a['response']==evaluate(r,a['context']) for a in by.values())
     review_needed=sum(a['status']=='REVIEW_REQUIRED' for a in s['attempts'])
     seen_learner=len(by)
     unseen=max(0,total-seen_learner)

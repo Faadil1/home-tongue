@@ -120,6 +120,17 @@ class AgentTests(unittest.TestCase):
   elsewhere=next(c for c in domain.contexts(core.profile(s)) if all(c[k]!=ctx[k] for k in ctx))
   core.correct(s,elsewhere,'REVERSE','x',True);self.assertTrue(core.disputed(s,ctx))
   core.correct(s,ctx,'REVERSE','x',True);self.assertFalse(core.disputed(s,ctx));self.assertEqual(core.answer_for(s,ctx),'REVERSE')
+ def test_she_can_take_back_different_and_the_guess_goes_with_it(self):
+  s=core.initial(domain.RICE);core.request_question(s)
+  for _ in range(8):
+   s['due']=0;s['questions_enabled']=True;core.tick(s,'manual_ui');q=next((q for q in s['questions'] if q['status']=='PENDING'),None)
+   if not q:break
+   core.respond(s,q['id'],'YES' if q['context']['rice']=='new' and q['context']['flame']=='low' else 'NO',True)
+  self.assertEqual(len(s['disputed']),4);self.assertTrue(any(x.get('inferred') for x in s['disputed']))
+  guess=next(x for x in s['disputed'] if x.get('inferred'))
+  with self.assertRaises(ValueError):core.same_after_all(s,guess['context'],True)
+  for x in [x for x in s['disputed'] if not x.get('inferred')]:core.same_after_all(s,x['context'],True)
+  self.assertEqual(s['disputed'],[]);self.assertNotEqual(core.answer_for(s,guess['context']),'ASK')
  def test_hypothesis_rules_match_the_solver(self):
   s=core.initial(domain.RICE);self.assertEqual(len(core.hypothesis_rules(s)),24);self.assertEqual(len(core.hypotheses(domain.RICE)),24)
   for a in ('NO','YES','NO'):

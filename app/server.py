@@ -14,7 +14,7 @@ NARRATION_ATTEMPTS=2
 MAX_DAILY_AUDIO=50
 MAX_SESSIONS=200
 SCHEMA=5
-CONTRIB={'correct','answer_question','review','answer_gap','ask_me','revoke'}
+CONTRIB={'correct','answer_question','review','answer_gap','ask_me','revoke','same_after_all'}
 DESK_ALLOWED=CONTRIB|{'boundary'}
 MAX_DESKS=3
 CHEST=6
@@ -87,6 +87,7 @@ def apply(s,action,p,c,sid,who='learner'):
     if action=='request_question':return core.request_question(s)
     if action=='manual_tick':return {'queued':core.tick(s,'manual_ui')}
     if action=='answer_question':return core.respond(s,p['question'],p['answer'],p.get('approved') is True,via)
+    if action=='same_after_all':return core.same_after_all(s,p.get('context'),p.get('approved'),via)
     if action=='teachback':
         if s['revoked'] or not core.active(s):raise ValueError('Source revoked')
         t=str(p.get('text','')).strip()[:1000];clip=p.get('clip')

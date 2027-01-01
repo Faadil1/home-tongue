@@ -60,13 +60,15 @@ D was strongest as an idea and weakest on a phone; B was the reverse. The judge 
 | Coloured border, one pattern per answer | A person approved this | Active version, hash-checked |
 | Pale running stitch, tight | You answered this and it still holds | Latest attempt |
 | Pale running stitch, loose | It no longer proves anything | `REVIEW_REQUIRED`, or a slip |
+| Dotted red edge, no colour | She changed this square and you haven't sewn the new answer yet | Version difference |
+| Red basting, no answer | She says it's different here, and hasn't said how. Nobody can practise it | `disputed`, from her answer |
 | Faint pot | You haven't met it. She has answered it; you don't get to see that yet | No attempt |
 | Chalk | The agent prepared it. Chalk can't sew | Pending case, queued question |
 | Chalked box off the edge | She never said | Open gap |
 | Patch | Her words, for that one situation only | Answered gap |
 | The back | Who said it, when, and which squares hang from it | Version history |
 
-**The signature moment.** Nana says: thin pot, high flame. She didn't mention the rice or the batch, so you fold them away. Four layers, one stitch. Unfold: four red crosses. Nothing is stored yet, and the words say what pulling will change. Pull the thread: the server stores a new version, and the page re-sews the *difference between the two stored versions*, never its own prediction. Practice stitches whose proof has expired come loose. The browser test checks that the twelve other squares are identical to the pixel.
+**The signature moment.** Nana says: thin pot, high flame. She didn't mention the rice or the batch. Silence might mean it doesn't matter, or that nobody asked, so the cloth asks her: if it's the same either way, fold it; if it isn't, say so and shape it yourself. One stitch goes through every layer. Guess how many places it will come out. Unfold: four red marks. Nothing is stored yet, and the words say what pulling will change. Pull the thread: the server stores a new version, and the page re-sews the *difference between the two stored versions*, never its own prediction. If the words aren't the prepared sentence, she has to confirm that they and the stitch say the same thing; the cloth can't read meaning, and doesn't pretend to. Practice stitches whose proof has expired come loose. The browser test checks that the twelve other squares are identical to the pixel.
 
 ## 4. What the agent does, and can't
 
@@ -74,7 +76,7 @@ It is deterministic. There is no language model.
 
 - **Prepares** the next square, favouring ones a correction just changed and the one right beside it.
 - **Finds the gaps** by refusing to answer anything off the edge.
-- **Chooses questions.** Chalk ticks are the exceptions she might still make. It asks the question that rubs out most for least effort, and shows both outcomes before she answers.
+- **Chooses questions.** Chalk ticks are the exceptions that could still reach a square. It asks the question that rules out most for least effort, and shows both outcomes before she answers. After a correction has been learned, its next question is offered right there.
 - **Points, never decides.** When one place is left it says where. It can't say what happens there.
 - **Keeps going between visits** through `python3 -m app.server cron`, and tells a returning learner what happened.
 
@@ -94,6 +96,7 @@ It is deterministic. There is no language model.
 - One agent run that does two things counts as one run. R10 counted it twice.
 - The preview of the next squares now matches what is really prepared. A new test caught it naming the wrong one.
 - A chest: several cloths per browser. Session ids stay in an HttpOnly cookie and never reach the page.
+- If she says a square is different, its old answer stops counting at once: no practice, no confirmation, no quoting, until a correction reaches it. Before this, the cloth would still have said "It holds."
 - She alone can withdraw. R10 let the learner's side do it.
 - The learner may pick any unproven square. The agent's own suggestion is put back, not lost.
 - Notes a learner keeps for themselves are no longer sent to the contributor's link.
@@ -110,7 +113,42 @@ It is deterministic. There is no language model.
 | Caprasimo, Sofia Sans Condensed | SIL Open Font License, bundled from the `@fontsource` packages; licences in `app/static/fonts/` |
 
 No paid creative tool was used.
-@@REVIEW@@
+
+## 6. Independent before and after
+
+The reviewers were AI agents, not people. None of them wrote any code. The cold reviewers used only the browser, with no source, documents or history. A separate adversarial reviewer could read the code. Two different cold reviewers scored both versions side by side; the second also rescored R11 after corrections. Scale: 5 is an average hackathon entry, 9 is remembered in a year.
+
+| | R10, round 1 | R11, round 1 | R10, round 2 | R11, round 2 | R11, rescored |
+|---|---|---|---|---|---|
+| Distinctiveness | 4 | 9 | 4 | 9 | 9 |
+| Immersion | 3 | 8 | 3 | 8.5 | 8.5 |
+| Emotion | 4 | 6 | 4 | 7 | 7 |
+| Five-second clarity | **7** | 5 | 6.5 | 7 | 7 |
+| Seeing knowledge propagate | 5 | 9 | 5 | 9 | 9 |
+| The agent feels necessary | 4 | 4 | 4 | 5.5 | 7 |
+| Usability, desktop | **7** | 6 | 6 | 7 | 7.5 |
+| Usability, mobile | 6 | 6 | 5.5 | 8 | 7.5 |
+| Competitiveness | 5 | 8 | 4.5 | 8.5 | 8.5 |
+
+Differences between rounds are two reviewers' opinions, not a measurement. Mobile dropped in the rescoring because a new check pushed the approval off the screen; that is fixed since, but not rescored.
+
+**What the reviews changed**
+
+- *Round 1:* in five seconds the cloth was less clear than the dashboard, and the agent added nothing you could feel. The adversarial review found a freeze on resize and several false statements. 19 numbered findings; a retest confirmed 17 fixed and 2 partly, and found 8 new ones, all corrected.
+- *Round 2:* three holes in the trust the piece is about. The cloth said "It holds" for an answer she had just disputed. Her words could contradict the stitch they justified. Silence was treated as agreement.
+- *Rescoring:* the same failure one step deeper. The agent's own reasoning pointed at a fourth square, which the cloth still confirmed. It is now withheld too, in chalk, because it is a guess and not her word. Counts after a second correction, the words check on new cloths, and her answers missing from the back were also corrected.
+
+The corrections after the rescoring are covered by new tests, but **no reviewer has looked at them**.
+
+**Where reviewers still find it weak, or R10 was better**
+
+- R10 puts a question on screen at once. R11 needs one tap first.
+- R10 let you set an exception directly in a form. R11 makes you fold.
+- The first question shows the sentence that answers it. Kept on purpose: the first stitch should succeed.
+- Without the Deepgram voice, Nana is silent. That caps the emotion score.
+- A person can still confirm that mismatched words and stitch agree. The cloth can't read meaning.
+- On a phone the fold tabs say "rice", not "fold rice". On a new cloth the small symbols in each square mean little.
+
 ## 7. Checks
 
 ```sh
@@ -120,9 +158,16 @@ node tests/e2e/r11.js                             # real Chromium, throwaway dat
 node docs/r11/record.js http://localhost:8080/ out   # re-record the evidence, on a fresh database
 ```
 
-@@RESULTS@@
+Last full run, on the code in this commit:
 
-**Evidence** in `docs/r11/evidence/`: numbered stills and a normal-speed recording for desktop (1280×800) and mobile (390×844), made by `record.js` on a fresh database with pointer drags. In the recording Chromium has no Deepgram connection.
+| Suite | Result |
+|---|---|
+| Product: rules, agent, HTTP, security, spending limits | 43 of 43 |
+| Question solver experiments | 5 of 5 |
+| Browser scenarios, including keyboard only, private link, 7 screen sizes from 320 to 1920 wide, and R10 at `/classic` | 13 of 13 |
+| Text contrast, sampled behind the letters on 5 screens at two sizes | at least 4.5:1 |
+
+**Evidence** in `docs/r11/evidence/`: numbered stills and a normal-speed recording for desktop (1280×800) and mobile (390×844), made by `record.js` on a fresh database with pointer drags. `before-r10-*` is the old landing page. `agent-*` shows the agent's question, a disputed square and an inferred one. There was no Deepgram connection, so Nana isn't heard.
 
 ## 8. Judge journey, about 80 seconds
 
@@ -131,14 +176,14 @@ node docs/r11/record.js http://localhost:8080/ out   # re-record the evidence, o
 | 0:00 | Landing | "Nana won't always be here to ask. This cloth is how she cooks rice. Every square is a different kitchen." |
 | 0:07 | *Sew your first square*; drag the bone thread on | "I work out what she'd do. It holds." |
 | 0:17 | *Nana Rose has something to add*, play her voice | "Then she remembers something: thin pot, high flame." |
-| 0:28 | *Take up her needle*; fold **rice**, fold **batch** | "She didn't mention the rice or the batch. So they don't matter. Fold them away." |
-| 0:38 | Touch thin + high | "Four layers. One stitch." Let it unfold in silence |
+| 0:28 | *Take up her needle*; fold **rice**, fold **batch** | "She didn't mention the rice or the batch. Is it the same either way? She says yes. Fold them away." |
+| 0:38 | Touch thin + high | "One stitch, through every layer. How many places?" Tap 4. Let it unfold in silence |
 | 0:46 | Pull the thread through | "Nothing is saved until she pulls. Four changed. Twelve didn't move." |
 | 0:54 | *Back to your side*; sew the two marked squares | "What I'd proved there came loose. The agent picked one square inside her change and one right beside it, to see if I know where it stops." |
-| 1:08 | *Try something she never said*: pot, neither, "a rice cooker" | "She never said. It won't guess. It asks her." |
+| 1:08 | *Ask about your kitchen*: new, neither, high, small; "a rice cooker" | "She never said. It won't guess. It asks her." |
 | 1:16 | Turn it over | "And every answer hangs from a knot: who said it, and when." |
 
-If asked "where is the agent?": *See what the agent did*. Chalk, never thread; scheduled and by-hand runs are told apart.
+If asked "where is the agent?": press *The agent has a question for her* after the two squares. Answer yes, and the square is basted: different, not yet how. Then *See what the agent did*, where scheduled and by-hand runs are told apart.
 
 ## 9. Deploy and roll back (owner only)
 
@@ -153,7 +198,7 @@ It keeps the Sprite URL authenticated, and checks the running revision and `stat
 Roll back at three depths:
 
 1. **Nobody redeploys:** open `/classic`. Same server, same data, R10 interface.
-2. **Redeploy R10:** `git checkout aaadce4 && ./scripts/preview.sh`. Sessions stay readable: R11 only adds optional fields. R10 won't show patches or labels.
+2. **Redeploy R10:** `git checkout aaadce4 && ./scripts/preview.sh`. Sessions stay readable: R11 only adds optional fields. R10 won't show patches, labels or basted squares, and would again treat a disputed square as answered.
 3. **Code:** this work is only on `review/ht-r11-creative-leap`; the baseline branch wasn't touched.
 
 ## 10. Not proven

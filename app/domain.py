@@ -1,0 +1,22 @@
+"""Bounded binary decision domains, authored explicitly by the contributor."""
+import itertools
+
+ASK_LABEL='Ask the contributor — the record does not cover this'
+PAPER={'title':'Fold a paper parcel','axes':{'paper':['soft','stiff'],'finish':['plain','patterned'],'shape':['square','long'],'crease':['fresh','precreased']},'actions':{'FOLD':'Fold along the existing guide','SCORE':'Make a gentle guide crease first','REVERSE':'Turn the decorated face down before making the guide','ASK':ASK_LABEL},'exception':{'when':{'paper':'stiff','finish':'patterned'},'answer':'REVERSE','note':'When the paper is stiff and patterned, turn the decorated face down before making the guide. This is our fictional practice rule.'},'question':'Does this situation require a different handling preference?'}
+WELCOME={'title':'Welcome someone into our home','axes':{'guest preference':['conversation','quiet'],'arrival':['expected','unexpected'],'room':['busy','calm'],'visit':['short','long']},'actions':{'FOLD':'Invite the guest to the shared table','SCORE':'Offer a quiet seat and let them settle','REVERSE':'Ask where they would feel most comfortable before seating them','ASK':ASK_LABEL},'exception':{'when':{'guest preference':'quiet','room':'busy'},'answer':'REVERSE','note':'When a guest prefers quiet and the room is busy, ask where they would feel most comfortable before choosing a seat.'},'question':'Would this situation need an exception to the usual welcome?'}
+def contexts(d):return [dict(zip(d['axes'],v)) for v in itertools.product(*d['axes'].values())]
+def clean(x,n):
+    if not isinstance(x,str) or not x.strip() or len(x.strip())>n:raise ValueError('Complete each field within its character limit')
+    return x.strip()
+def custom(p):
+    title=clean(p.get('title'),100); rows=p.get('axes'); labels=p.get('actions')
+    if not isinstance(rows,list) or len(rows)!=4 or not isinstance(labels,list) or len(labels)!=3:raise ValueError('Use four two-value conditions and three actions')
+    axes={}
+    for row in rows:
+        k=clean(row.get('name'),40);a=clean(row.get('a'),40);b=clean(row.get('b'),40)
+        if k in ('__proto__','constructor','prototype') or k in axes or a.casefold()==b.casefold():raise ValueError('Conditions and their values must be distinct')
+        axes[k]=[a,b]
+    actions=dict(zip(('FOLD','SCORE','REVERSE'),[clean(x,150) for x in labels]))
+    if len(set(v.casefold() for v in actions.values()))!=3:raise ValueError('Actions must be distinct')
+    actions['ASK']=ASK_LABEL
+    return {'title':title,'axes':axes,'actions':actions,'exception':None,'question':'Would this situation need an exception to the approved instruction?'}

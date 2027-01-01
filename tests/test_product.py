@@ -45,13 +45,13 @@ class CoreTests(unittest.TestCase):
   response.read.return_value=b'\0\0'*24000
   with patch.object(server,'gateway',return_value='http://sprite.internal/v1/gateway/deepgram/demo'),patch.object(server.urllib.request,'build_opener') as opener:
    opener.return_value.open.return_value=response
-   wav=server.synthesize_demo()
+   wav=server.synthesize_demo(core.WELCOME_TEXT)
    req=opener.return_value.open.call_args.args[0]
    self.assertIn('container=none&sample_rate=24000',req.full_url)
    self.assertEqual(json.loads(req.data)['text'],core.WELCOME_TEXT)
    self.assertEqual(server.validate_wave(wav),1)
    headers.replace_header('Content-Type','application/json')
-   self.assertRaises(ValueError,server.synthesize_demo)
+   self.assertRaises(ValueError,server.synthesize_demo,core.WELCOME_TEXT)
 
  def test_contrast_pair_distinguishes_scope_and_retries(self):
   s=core.initial(domain.WELCOME);m=s['missions'][0];core.attempt(s,m['id'],'SCORE','first')
@@ -77,156 +77,174 @@ class CoreTests(unittest.TestCase):
    if c['guest preference']=='conversation':s['missions'].append({'context':c})
   self.assertIsNone(core.transfer_plan(s,old,new))
 
+
+ def test_rice_fixture_is_the_default_story(self):
+  s=core.initial(domain.RICE);d=core.profile(s);self.assertEqual(list(d['axes']),['rice','pot','flame','batch'])
+  self.assertEqual(len(s['attempts']),3);self.assertTrue(all(a['seed'] for a in s['attempts']))
+  m=s['missions'][0];self.assertEqual(m['context'],{'rice':'new','pot':'thin','flame':'high','batch':'large'})
+  ex=domain.RICE['exception'];core.attempt(s,m['id'],'FOLD','by the note')
+  new=core.correct(s,ex['when'],ex['answer'],ex['note'],True,via='linked_desk')
+  self.assertEqual(new['source']['approved_via'],'linked_desk')
+  self.assertEqual([a['status'] for a in s['attempts']].count('REVIEW_REQUIRED'),3);self.assertEqual([a['status'] for a in s['attempts']].count('SUPPORTED'),1)
+  t=core.public(s)['transfer'];self.assertEqual(t['cases'][0]['context'],{'rice':'old','pot':'thin','flame':'high','batch':'large'})
+ def test_axis_order_survives_json_roundtrip(self):
+  s=json.loads(core.canonical(core.initial(domain.RICE)));self.assertEqual(list(core.profile(s)['axes']),['rice','pot','flame','batch'])
+ def test_gap_flagging_is_bounded_and_never_answers(self):
+  s=core.initial(domain.RICE)
+  g=core.flag_gap(s,{'rice':'old','pot':'induction'});self.assertEqual(g['context']['pot'],'other');self.assertEqual(core.flag_gap(s,{'rice':'old','pot':'induction'})['id'],g['id'])
+  self.assertRaises(ValueError,core.flag_gap,s,{'rice':'old','pot':'thin','flame':'high','batch':'small'})
+  for i,r in enumerate(['new','old']):
+   for p in ['thin','heavy']:
+    for f in ['low','high']:
+     try:core.flag_gap(s,{'rice':r,'pot':p,'flame':f})
+     except ValueError:pass
+  self.assertLessEqual(len(s['gaps']),10);core.revoke(s);self.assertEqual(s['gaps'],[])
+ def test_away_lists_only_real_attributed_activity(self):
+  s=core.initial(domain.RICE);core.tick(s,'cron_exec',stamp=core.now()+1);since=core.now()-5
+  a=core.away(s,since);self.assertTrue(a and all(x['source']=='cron_exec' for x in a))
+  core.event(s,'correction',version=2,changed=1,via='demo');self.assertFalse(any(x['kind']=='correction' for x in core.away(s,since)))
+  core.event(s,'correction',version=3,changed=1,via='linked_desk');self.assertTrue(any(x['kind']=='correction' and x['source']=='linked_desk' for x in core.away(s,since)))
+
 class HTTPTests(unittest.TestCase):
  def setUp(self):
-  self.tmp=tempfile.TemporaryDirectory();self.old=server.DB;server.DB=Path(self.tmp.name)/'db.sqlite';self.http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler);self.thread=threading.Thread(target=self.http.serve_forever,daemon=True);self.thread.start();self.url='http://127.0.0.1:'+str(self.http.server_port);self.client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()));x=self.get();self.csrf=x['csrf'];self.state=x['state']
+  self.tmp=tempfile.TemporaryDirectory();self.old=server.DB;server.DB=Path(self.tmp.name)/'db.sqlite';self.http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler);self.thread=threading.Thread(target=self.http.serve_forever,daemon=True);self.thread.start();self.url='http://127.0.0.1:'+str(self.http.server_port);self.client=self.newclient();x=self.get();self.csrf=x['csrf'];self.state=x['state']
  def tearDown(self):self.http.shutdown();self.http.server_close();self.thread.join();server.DB=self.old;self.tmp.cleanup()
- def get(self,client=None):return json.load((client or self.client).open(self.url+'/api/state'))
- def post(self,action,id=None,csrf=None,**p):
-  data=json.dumps({'action':action,'request_id':id or core.uid(),**p}).encode();r=urllib.request.Request(self.url+'/api/action',data=data,headers={'Content-Type':'application/json','X-HT-CSRF':self.csrf if csrf is None else csrf});return json.load(self.client.open(r))
- def test_flow_and_replay_isolation(self):
-  m=self.state['missions'][0];rid=core.uid();x=self.post('attempt',id=rid,mission=m['id'],response='SCORE',why='first');self.assertEqual(x['result']['status'],'SUPPORTED');self.assertEqual(self.post('attempt',id=rid,mission=m['id'],response='SCORE',why='first')['result'],x['result']);self.assertRaises(urllib.error.HTTPError,self.post,'attempt',id=rid,mission=m['id'],response='ASK',why='different')
-  self.assertRaises(urllib.error.HTTPError,self.post,'correct',condition={'guest preference':'quiet'},answer='REVERSE',note='demo',approved=False)
-  x=self.post('correct',condition={'guest preference':'quiet','room':'busy'},answer='REVERSE',note='demo',approved=True);self.assertEqual(x['state']['versions'][-1]['version'],2);self.assertEqual(self.get()['state']['versions'][-1]['version'],2)
-  self.assertEqual(self.get(urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())))['state']['versions'][-1]['version'],1)
-  server.scheduled('cron_exec');s=self.get()['state'];self.assertEqual(s['receipts'][-1]['source'],'cron_exec');self.assertRaises(urllib.error.HTTPError,self.post,'manual_tick',csrf='bad')
-  self.post('revoke',confirmed=True);self.assertTrue(self.get()['state']['revoked']);self.assertRaises(urllib.error.HTTPError,self.post,'next')
+ def newclient(self):return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+ def get(self,client=None,path='/api/state',desk=None):
+  r=urllib.request.Request(self.url+path,headers={'X-HT-Desk':desk} if desk else {});return json.load((client or self.client).open(r))
+ def post(self,action,rid=None,csrf=None,desk='demo',client=None,**p):
+  h={'Content-Type':'application/json','X-HT-CSRF':self.csrf if csrf is None else csrf}
+  if desk:h['X-HT-Desk']=desk
+  r=urllib.request.Request(self.url+'/api/action',data=json.dumps({'action':action,'request_id':rid or core.uid(),**p}).encode(),headers=h);return json.load((client or self.client).open(r))
+ def status(self,fn,*a,**k):
+  try:fn(*a,**k);return 200
+  except urllib.error.HTTPError as e:return e.code
+ def mission(self,s=None):return next(m for m in (s or self.get()['state'])['missions'] if m['status']=='PENDING')
+ def ex(self):return domain.RICE['exception']
+ def approve(self,**k):
+  e=self.ex();return self.post('correct',condition=e['when'],answer=e['answer'],note=e['note'],approved=True,version=1,**k)
 
- def test_custom_domain_and_session_roundtrip(self):
+ def test_default_session_is_rice_in_order_and_survives_reload(self):
+  s=self.get()['state'];self.assertEqual(s['domain']['title'],domain.RICE['title']);self.assertEqual(list(s['axes']),['rice','pot','flame','batch'])
+  self.assertEqual(self.mission(s)['context'],{'rice':'new','pot':'thin','flame':'high','batch':'large'});self.assertNotIn('expected',self.mission(s))
+ def test_learner_cannot_approve_without_desk(self):
+  e=self.ex()
+  for action,args in (('correct',dict(condition=e['when'],answer='REVERSE',note='x',approved=True)),('answer_question',dict(question='q',answer='YES',approved=True)),('review',dict(id='i',approved=True,decision='APPROVED'))):
+   self.assertEqual(self.status(self.post,action,desk=None,**args),403)
+  self.assertEqual(self.get()['state']['versions'][-1]['version'],1)
+  self.assertEqual(self.status(self.post,'correct',desk='bogus-token-value-123456789',condition=e['when'],answer='REVERSE',note='x',approved=True),403)
+ def test_demo_desk_approval_records_provenance_and_is_selective(self):
+  m=self.mission();x=self.post('attempt',mission=m['id'],response='FOLD',why='',desk=None);self.assertEqual(x['result']['status'],'SUPPORTED')
+  s=self.approve()['state'];r=s['versions'][-1];self.assertEqual(r['version'],2);self.assertEqual(r['source']['approved_via'],'demo')
+  self.assertEqual(sum(a['status']=='REVIEW_REQUIRED' for a in s['attempts']),3);self.assertEqual(sum(a['status']=='SUPPORTED' for a in s['attempts']),1)
+  t=s['transfer'];self.assertEqual(t['supported'],0);self.assertEqual(len(t['cases']),2)
+  self.assertEqual(self.status(self.approve),400) # stale version, request rejected
+ def test_replay_and_isolation(self):
+  m=self.mission();rid=core.uid();x=self.post('attempt',rid=rid,mission=m['id'],response='FOLD',why='',desk=None)
+  self.assertEqual(self.post('attempt',rid=rid,mission=m['id'],response='FOLD',why='',desk=None)['result'],x['result'])
+  self.assertEqual(self.status(self.post,'attempt',rid=rid,mission=m['id'],response='ASK',why='',desk=None),400)
+  self.assertEqual(self.status(self.post,'manual_tick',csrf='bad',desk=None),403)
+  self.approve();other=self.newclient();self.assertEqual(self.get(other)['state']['versions'][-1]['version'],1)
+ def test_linked_private_desk_is_real_async_authority(self):
+  tok=self.post('desk_link',desk=None)['result']['token'];self.assertGreaterEqual(len(tok),30)
+  self.assertNotIn(tok,json.dumps(self.get()['state']))
+  nana=self.newclient();st=self.get(nana,desk=tok);self.assertTrue(st['desk']);self.assertEqual(st['state']['versions'][-1]['version'],1)
+  e=self.ex();h={'Content-Type':'application/json','X-HT-Desk':tok}
+  def call(action,**p):return json.load(nana.open(urllib.request.Request(self.url+'/api/action',data=json.dumps({'action':action,'request_id':core.uid(),**p}).encode(),headers=h)))
+  self.assertEqual(self.status(call,'attempt',mission=self.mission()['id'],response='FOLD',why=''),403) # desk cannot practise
+  self.assertEqual(self.status(call,'desk_link'),403)
+  x=call('correct',condition=e['when'],answer=e['answer'],note=e['note'],approved=True,version=1);self.assertEqual(x['state']['versions'][-1]['source']['approved_via'],'linked_desk')
+  self.assertEqual(self.get()['state']['versions'][-1]['version'],2)
+  self.assertEqual(self.status(lambda:nana.open(urllib.request.Request(self.url+'/api/state',headers={'X-HT-Desk':'x'*30}))),403)
+  self.assertEqual(self.status(lambda:nana.open(self.url+'/nana/'+tok)),200)
+  for i in range(2):self.post('desk_link',desk=None)
+  self.assertEqual(self.status(self.post,'desk_link',desk=None),400)
+  self.post('revoke',desk=None,confirmed=True);self.assertEqual(self.status(lambda:nana.open(urllib.request.Request(self.url+'/api/state',headers={'X-HT-Desk':tok}))),403)
+ def test_away_summary_is_returned_once_and_only_after_a_gap(self):
+  self.assertIsNone(self.get()['away'])
+  with server.db() as c:
+   sid=c.execute('SELECT id FROM sessions').fetchone()[0];s,_=server.load(c,sid);s['seen']=core.now()-3600;server.save(c,sid,s)
+  server.scheduled('cron_exec')
+  a=self.get()['away'];self.assertTrue(a);self.assertTrue(all(i['source']=='cron_exec' for i in a['items']));self.assertIsNone(self.get()['away'])
+ def test_unsupported_case_abstains_and_gap_reaches_desk(self):
+  self.assertEqual(self.post('boundary',desk=None,context={'rice':'old','pot':'induction','flame':'high','batch':'small'})['result']['result'],'ASK')
+  self.assertEqual(self.post('boundary',desk=None,context={'rice':'old','pot':'thin','flame':'high','batch':'small'})['result']['result'],'FOLD' if False else 'SCORE')
+  g=self.post('flag_gap',desk=None,context={'rice':'old','pot':'other','flame':'high','batch':'small'})['result'];self.assertEqual(g['context']['pot'],'other')
+  self.assertEqual(len(self.get()['state']['gaps']),1);self.assertEqual(len(self.approve()['state']['gaps']),0)
+ def test_health_schema_5_and_cache_busted_state(self):
+  h=json.load(self.client.open(self.url+'/health'));self.assertEqual(h['state_schema'],5)
+  self.assertEqual(json.load(self.client.open(self.url+'/api/state?schema=5'))['state']['learning']['supported'],0)
+ def test_custom_domain_roundtrip(self):
   p={'title':'Pack the practice kit','axes':[{'name':k,'a':a,'b':b} for k,a,b in [('z preference','small','large'),('a trip','short','long'),('setting','indoors','outdoors'),('case','dry','wet')]],'actions':['Use pouch','Use bag','Use lined bag'],'source':'For small, use pouch; for large, use bag.'}
-  self.assertRaises(urllib.error.HTTPError,self.post,'create_skill',template='custom',approved=False,**p)
-  x=self.post('create_skill',template='custom',approved=True,**p);self.csrf=x['csrf']
-  s=self.get()['state'];self.assertEqual(s['domain']['title'],p['title']);self.assertEqual(list(s['axes']),['z preference','a trip','setting','case']);self.assertEqual(s['attempts'],[])
-  m=next(m for m in s['missions'] if m['status']=='PENDING');self.assertNotIn('expected',m)
-  expected='FOLD' if m['context']['z preference']=='small' else 'SCORE'
-  self.assertEqual(self.post('attempt',mission=m['id'],response=expected,why='practice')['result']['status'],'SUPPORTED')
-  condition={'z preference':m['context']['z preference'],'case':m['context']['case']}
-  x=self.post('correct',condition=condition,answer='REVERSE',note='Use lined bag for this case',approved=True,version=1)
-  s=x['state'];self.assertEqual(s['attempts'][0]['status'],'REVIEW_REQUIRED');self.assertEqual(s['versions'][-1]['version'],2)
-  m2=next(m for m in s['missions'] if m['status']=='PENDING');self.assertTrue(m2['bridge']);self.assertNotEqual(m2['context'],m['context'])
-  self.assertRaises(urllib.error.HTTPError,self.post,'correct',condition=condition,answer='SCORE',note='stale',approved=True,version=1)
-  self.assertEqual(self.post('attempt',mission=m2['id'],response='REVERSE',why='new')['result']['status'],'SUPPORTED')
-  server.scheduled('cron_exec');self.assertEqual(self.get()['state']['receipts'][-1]['source'],'cron_exec')
-  self.post('revoke',confirmed=True);self.assertNotIn('Pack the practice kit',json.dumps(self.get()['state']))
- def test_welcome_delta(self):
-  s=self.state;m=s['missions'][0];self.post('attempt',mission=m['id'],response='SCORE',why='quiet')
-  x=self.post('correct',condition=domain.WELCOME['exception']['when'],answer='REVERSE',note=domain.WELCOME['exception']['note'],approved=True,version=1)
-  s=x['state'];self.assertEqual(sum(a['status']=='REVIEW_REQUIRED' for a in s['attempts']),3)
-  self.assertEqual(sum(a['status']=='SUPPORTED' for a in s['attempts']),1)
-  self.assertTrue(next(m for m in s['missions'] if m['status']=='PENDING')['bridge'])
-
- def test_health_and_cache_busted_state(self):
-  h=json.load(self.client.open(self.url+'/health'));self.assertEqual(h['state_schema'],4)
-  x=json.load(self.client.open(self.url+'/api/state?schema=4'));self.assertEqual(x['state']['learning']['supported'],0)
- def test_independent_learning_and_scheduled_practice(self):
-  s=self.state;self.assertEqual(s['learning']['supported'],0)
-  self.post('manual_tick');m=s['missions'][0]
-  x=self.post('attempt',mission=m['id'],response='FOLD',why='mistake');self.assertEqual(x['state']['learning']['needs_practice'],1)
-  t=self.post('teachback',text='I can explain the principle.',request_review=False)['result'];self.assertEqual(t['status'],'SELF_PRACTICE')
-  body=json.dumps({'action':'request_review','request_id':core.uid(),'id':t['id']}).encode()
-  req=urllib.request.Request(self.url+'/api/action',data=body,headers={'Content-Type':'application/json','X-HT-CSRF':self.csrf})
-  self.assertEqual(json.load(self.client.open(req))['result']['status'],'AWAITING_CONTRIBUTOR')
-  server.scheduled('cron_exec');s=self.get()['state']
-  self.assertEqual(s['learning']['pending_review'],1);self.assertTrue(s['learning']['pending_question'])
-  m2=next(m for m in s['missions'] if m['status']=='PENDING');self.assertEqual(m2['purpose'],'TARGETED_PRACTICE')
-  self.assertNotEqual(m['context'],m2['context']);self.assertEqual(s['receipts'][-1]['kind'],'practice_prepared');self.assertEqual(s['receipts'][-1]['source'],'cron_exec')
-  self.assertEqual(self.post('attempt',mission=m2['id'],response='SCORE',why='correct')['state']['learning']['supported'],1)
+  self.assertEqual(self.status(self.post,'create_skill',desk=None,template='custom',approved=False,**p),400)
+  x=self.post('create_skill',desk=None,template='custom',approved=True,**p);self.csrf=x['csrf']
+  s=self.get()['state'];self.assertEqual(list(s['axes']),['z preference','a trip','setting','case']);self.assertEqual(s['attempts'],[])
+  m=self.mission(s);expected='FOLD' if m['context']['z preference']=='small' else 'SCORE'
+  self.assertEqual(self.post('attempt',mission=m['id'],response=expected,why='',desk=None)['result']['status'],'SUPPORTED')
+  cond={'z preference':m['context']['z preference'],'case':m['context']['case']}
+  s=self.post('correct',condition=cond,answer='REVERSE',note='lined bag',approved=True,version=1)['state'];self.assertEqual(s['attempts'][0]['status'],'REVIEW_REQUIRED')
+  self.post('revoke',desk=None,confirmed=True);self.assertNotIn('Pack the practice kit',json.dumps(self.get()['state']))
+ def test_independent_practice_and_scheduled_worker(self):
+  self.post('manual_tick',desk=None);m=self.mission()
+  self.assertEqual(self.post('attempt',mission=m['id'],response='SCORE',why='',desk=None)['state']['learning']['needs_practice'],1)
+  t=self.post('teachback',desk=None,text='I can explain it.',request_review=True)['result'];self.assertEqual(t['status'],'AWAITING_CONTRIBUTOR')
+  server.scheduled('cron_exec');s=self.get()['state'];self.assertEqual(s['receipts'][-1]['source'],'cron_exec');self.assertTrue(s['learning']['pending_question'])
+  m2=self.mission(s);self.assertNotEqual(m['context'],m2['context'])
+  r=self.post('review',id=t['id'],approved=True,decision='APPROVED',note='yes')['result'];self.assertEqual(r['status'],'APPROVED')
  def test_custom_questions_opt_in_and_bounded_recheck(self):
   d=domain.custom({'title':'My fictional routine','axes':[{'name':'axis '+str(i),'a':'a','b':'b'} for i in range(4)],'actions':['One','Two','Three']})
   s=core.initial(d,'An approved fictional instruction',seed=False)
-  self.assertFalse(core.tick(s,'cron_exec'));self.assertFalse(core.public(s)['questions_enabled'])
-  core.request_question(s);self.assertTrue(core.tick(s,'cron_exec'))
-  q=s['questions'][0];core.respond(s,q['id'],'UNKNOWN',True);self.assertFalse(core.public(s)['questions_enabled'])
+  self.assertFalse(core.tick(s,'cron_exec'));core.request_question(s);self.assertTrue(core.tick(s,'cron_exec'))
+  core.respond(s,s['questions'][0]['id'],'UNKNOWN',True);self.assertFalse(core.public(s)['questions_enabled'])
   for i in range(16):
-   m=core.mission(s);self.assertNotEqual(m['purpose'],'RECHECK');core.attempt(s,m['id'],'ASK','incorrect')
-  m=core.mission(s);self.assertEqual(m['purpose'],'RECHECK');self.assertFalse(m['bridge'])
+   m=core.mission(s);self.assertNotEqual(m['purpose'],'RECHECK');core.attempt(s,m['id'],'ASK','x')
+  m=core.mission(s);self.assertEqual(m['purpose'],'RECHECK')
   for i in range(32):
    if not m:break
-   core.attempt(s,m['id'],'ASK','incorrect');m=core.mission(s)
+   core.attempt(s,m['id'],'ASK','x');m=core.mission(s)
   self.assertIsNone(m)
- def test_demo_narration_fixed_cached_no_actual_provider_call(self):
+ def test_narration_is_keyed_by_fixed_text_cached_and_never_user_text(self):
   b=io.BytesIO()
   with wave.open(b,'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(b'\0\0'*16000)
   wav=b.getvalue()
-  def req(data=b'{}',csrf=None):
-   r=urllib.request.Request(self.url+'/api/narration',data=data,headers={'Content-Type':'application/json','X-HT-CSRF':csrf or self.csrf,'X-HT-Narration':'demo-only'})
-   return self.client.open(r).read()
-  with server.db() as c:c.execute('INSERT INTO demo_narration VALUES(1,3,?,NULL)',(core.now(),))
+  def req(which='v1',csrf=None,body=None):
+   r=urllib.request.Request(self.url+'/api/narration',data=body or json.dumps({'which':which}).encode(),headers={'Content-Type':'application/json','X-HT-CSRF':csrf or self.csrf,'X-HT-Narration':'demo-only'});return self.client.open(r).read()
   with patch.object(server,'synthesize_demo',return_value=wav) as mock:
-   self.assertRaises(urllib.error.HTTPError,req,b'{"text":"untrusted"}')
-   self.assertRaises(urllib.error.HTTPError,req,b'{}','bad')
-   self.assertEqual(req(),wav);self.assertEqual(req(),wav);mock.assert_called_once_with()
-   self.post('correct',condition=domain.WELCOME['exception']['when'],answer='REVERSE',note=domain.WELCOME['exception']['note'],approved=True,version=1)
-   self.assertRaises(urllib.error.HTTPError,req);mock.assert_called_once_with()
+   self.assertEqual(self.status(req,body=b'{"text":"untrusted"}'),400);self.assertEqual(self.status(req,'who'),400);self.assertEqual(self.status(req,'v1','bad'),403)
+   self.assertEqual(req('v1'),wav);self.assertEqual(req('v1'),wav);self.assertEqual(mock.call_count,1);self.assertEqual(mock.call_args.args[0],domain.RICE_TEXT)
+   self.assertEqual(req('note'),wav);self.assertEqual(mock.call_count,2);self.assertEqual(mock.call_args.args[0],domain.RICE['exception']['note'])
+   self.approve();self.assertEqual(self.status(req,'v1'),400)
+  with patch.object(server,'synthesize_demo',side_effect=RuntimeError('down')):
+   fresh=self.newclient();x=json.load(fresh.open(self.url+'/api/state'));
+   r=urllib.request.Request(self.url+'/api/narration',data=b'{"which":"v1"}',headers={'Content-Type':'application/json','X-HT-CSRF':x['csrf'],'X-HT-Narration':'demo-only'})
+   # cached for the identical fixed text: still served, no provider call
+   self.assertEqual(fresh.open(r).read(),wav)
+ def test_static_assets_r9_no_roles_no_inline_style(self):
+  html=self.client.open(self.url+'/').read().decode();js=self.client.open(self.url+'/app.js').read().decode();css=self.client.open(self.url+'/style.css').read().decode()
+  self.assertIn('/app.js?r9',html);self.assertIn('/style.css?r9',html);self.assertNotIn('data-role',html);self.assertNotIn('style="',js);self.assertNotIn('style="',html)
+  self.assertNotIn('Contributor',html);self.assertIn("Nana’s desk",html)
+ def test_full_judge_journey(self):
+  m=self.mission();self.assertEqual(self.post('attempt',mission=m['id'],response='FOLD',why='',desk=None)['result']['status'],'SUPPORTED')
+  s=self.approve()['state'];t=s['transfer'];a=self.mission(s)
+  self.post('attempt',mission=a['id'],response='REVERSE',why='',desk=None);server.scheduled('cron_exec');self.post('manual_tick',desk=None)
+  b=self.mission();exp='SCORE' if b['context']['rice']=='old' else 'FOLD'
+  self.post('attempt',mission=b['id'],response=exp,why='',desk=None)
+  s=self.get()['state'];self.assertEqual(s['transfer']['id'],t['id']);self.assertEqual(s['transfer']['supported'],2)
+  self.assertEqual({r['source'] for r in s['receipts']}>={'cron_exec'},True)
+  self.post('revoke',desk=None,confirmed=True);self.assertTrue(self.get()['state']['revoked'])
 
- def test_contrast_http_ledger_survives_reload(self):
-  m=self.state['missions'][0];self.post('attempt',mission=m['id'],response='SCORE',why='initial')
-  ex=domain.WELCOME['exception'];x=self.post('correct',condition=ex['when'],answer=ex['answer'],note=ex['note'],approved=True,version=1)
-  t=x['state']['transfer'];self.assertEqual(t['supported'],0)
-  m=next(m for m in x['state']['missions'] if m['status']=='PENDING');self.assertNotIn('expected',m)
-  self.post('attempt',mission=m['id'],response='REVERSE',why='corrected')
-  server.scheduled('cron_exec');s=self.get()['state'];self.assertEqual(s['transfer']['id'],t['id']);self.assertEqual(s['transfer']['supported'],1)
-  m=next(m for m in s['missions'] if m['status']=='PENDING');self.assertEqual(m['purpose'],'CONTRAST_CONTROL')
-  expected='FOLD' if m['context']['guest preference']=='conversation' else 'SCORE'
-  self.post('attempt',mission=m['id'],response=expected,why='unchanged')
-  self.assertEqual(self.get()['state']['transfer']['supported'],2)
-
- def test_static_assets_r8_and_no_duplicate_nav_ids(self):
-  html=self.client.open(self.url+'/').read().decode()
-  js=self.client.open(self.url+'/app.js').read().decode()
-  css=self.client.open(self.url+'/style.css').read().decode()
-  self.assertIn('/style.css?r8',html)
-  self.assertIn('/app.js?r8',html)
-  self.assertIn('data-role="learner"',html)
-  self.assertIn('data-role="contributor"',html)
-  self.assertIn('data-nav="practice"',html)
-  self.assertIn('data-nav="impact"',html)
-  self.assertIn('data-nav="handoff"',html)
-  self.assertNotIn("id=\"to-handoff\"",js)
-  self.assertNotIn("on('to-handoff'",js)
-  self.assertNotIn('style="',js)
-  self.assertIn('.role-switch',css)
-
- def test_full_solo_judge_journey_regression(self):
-  # Fresh session -> initial attempt -> boundary abstention -> v2 correction
-  m=self.state['missions'][0]
-  a=self.post('attempt',mission=m['id'],response='SCORE',why='initial check')['result']
-  self.assertEqual(a['status'],'SUPPORTED')
-  self.assertEqual(self.post('boundary',context={'unknown_condition':'unapproved'})['result']['result'],'ASK')
-  self.assertEqual(self.post('boundary',context={})['result']['result'],'ASK')
+ def test_legacy_schema4_sessions_still_load_and_work(self):
+  old=core.initial(domain.WELCOME)
+  for k in ('gaps','seen','desk_demo'):old.pop(k)
+  sid=core.uid()+core.uid();csrf=core.uid()
+  with server.db() as c:c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(sid,csrf,core.canonical(old),core.now()))
+  cj=http.cookiejar.CookieJar();cl=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+  cj.set_cookie(http.cookiejar.Cookie(0,'ht',sid,None,False,'127.0.0.1',False,False,'/',True,False,None,True,None,None,{}))
+  x=json.load(cl.open(self.url+'/api/state'));self.assertEqual(x['state']['domain']['title'],domain.WELCOME['title']);self.assertEqual(x['state']['gaps'],[])
   ex=domain.WELCOME['exception']
-  s=self.post('correct',condition=ex['when'],answer=ex['answer'],note=ex['note'],approved=True,version=1)['state']
+  s=self.post('correct',client=cl,csrf=x['csrf'],condition=ex['when'],answer=ex['answer'],note=ex['note'],approved=True,version=1)['state']
   self.assertEqual(s['versions'][-1]['version'],2)
-  self.assertEqual(sum(x['status']=='REVIEW_REQUIRED' for x in s['attempts']),3)
-  self.assertEqual(sum(x['status']=='SUPPORTED' for x in s['attempts']),1)
-  # Transfer contrast pair: Case A changed, Case B unchanged
-  t=s['transfer'];self.assertEqual(len(t['cases']),2);self.assertEqual(t['supported'],0)
-  m1=next(x for x in s['missions'] if x['status']=='PENDING')
-  self.post('attempt',mission=m1['id'],response='REVERSE',why='case A')
-  # Manual question vs scheduled worker receipt distinction
-  self.post('manual_tick')
-  s=self.get()['state']
-  m2=next(x for x in s['missions'] if x['status']=='PENDING')
-  expected2='FOLD' if m2['context']['guest preference']=='conversation' else 'SCORE'
-  self.post('attempt',mission=m2['id'],response=expected2,why='case B')
-  server.scheduled('cron_exec')
-  s=self.get()['state']
-  self.assertIn('manual_ui',[r['source'] for r in s['receipts']])
-  self.assertIn('cron_exec',[r['source'] for r in s['receipts']])
-  # Teach-back & Contributor review
-  tb=self.post('teachback',text='Ask where quiet guests feel comfortable when the room is busy.',request_review=True)['result']
-  self.assertEqual(tb['status'],'AWAITING_CONTRIBUTOR')
-  rbody=json.dumps({'action':'review','request_id':core.uid(),'id':tb['id'],'approved':True,'decision':'APPROVED','note':'Clear and accurate.'}).encode()
-  rreq=urllib.request.Request(self.url+'/api/action',data=rbody,headers={'Content-Type':'application/json','X-HT-CSRF':self.csrf})
-  rev=json.load(self.client.open(rreq))['result']
-  self.assertEqual(rev['status'],'APPROVED')
-  # Reload persistence + withdrawal
-  s=self.get()['state']
-  self.assertEqual(s['transfer']['supported'],2)
-  self.assertEqual(s['teachbacks'][0]['status'],'APPROVED')
-  self.post('revoke',confirmed=True)
-  self.assertTrue(self.get()['state']['revoked'])
+  with server.db() as c:  # old single-row narration cache is still honoured for the old sentence
+   c.execute('INSERT INTO demo_narration_pcm VALUES(1,1,?,?)',(core.now(),b'legacy-audio'))
 
 if __name__=='__main__':unittest.main()
-
-

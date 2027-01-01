@@ -4,6 +4,14 @@ import itertools
 ASK_LABEL='Ask the contributor — the record does not cover this'
 PAPER={'title':'Fold a paper parcel','axes':{'paper':['soft','stiff'],'finish':['plain','patterned'],'shape':['square','long'],'crease':['fresh','precreased']},'actions':{'FOLD':'Fold along the existing guide','SCORE':'Make a gentle guide crease first','REVERSE':'Turn the decorated face down before making the guide','ASK':ASK_LABEL},'exception':{'when':{'paper':'stiff','finish':'patterned'},'answer':'REVERSE','note':'When the paper is stiff and patterned, turn the decorated face down before making the guide. This is our fictional practice rule.'},'question':'Does this situation require a different handling preference?'}
 WELCOME={'title':'Welcome someone into our home','axes':{'guest preference':['conversation','quiet'],'arrival':['expected','unexpected'],'room':['busy','calm'],'visit':['short','long']},'actions':{'FOLD':'Invite the guest to the shared table','SCORE':'Offer a quiet seat and let them settle','REVERSE':'Ask where they would feel most comfortable before seating them','ASK':ASK_LABEL},'exception':{'when':{'guest preference':'quiet','room':'busy'},'answer':'REVERSE','note':'When a guest prefers quiet and the room is busy, ask where they would feel most comfortable before choosing a seat.'},'question':'Would this situation need an exception to the usual welcome?'}
+
+RICE_TEXT='Nana Rose\'s Sunday rice (a fictional recipe). New-crop rice is tender, so add water just below the first knuckle. Old rice is thirsty, so add water right up to the first knuckle.'
+RICE={'title':"Nana Rose's Sunday rice",'persona':'Nana Rose','axes':{'rice':['new','old'],'pot':['thin','heavy'],'flame':['low','high'],'batch':['small','large']},
+ 'actions':{'FOLD':'Water just below the first knuckle','SCORE':'Water right up to the first knuckle','REVERSE':'Toast the rice in oil first, then water to the knuckle','ASK':ASK_LABEL},
+ 'phrases':{'rice':{'new':'The rice is new-crop','old':'The rice is old'},'pot':{'thin':'The pot is thin-bottomed','heavy':'The pot is heavy-bottomed'},'flame':{'low':'The flame is low','high':'The flame is high'},'batch':{'small':'It is a small batch','large':'It is a large batch'}},
+ 'exception':{'when':{'pot':'thin','flame':'high'},'answer':'REVERSE','note':'Careful with my thin pot on a high flame: it scorches before it steams. Toast the rice in oil first, then add water to the knuckle.'},
+ 'fixture':{'text':RICE_TEXT,'seed':[2,10,12],'first':3},
+ 'question':'Would this kitchen need something different from the usual?'}
 def contexts(d):return [dict(zip(d['axes'],v)) for v in itertools.product(*d['axes'].values())]
 def clean(x,n):
     if not isinstance(x,str) or not x.strip() or len(x.strip())>n:raise ValueError('Complete each field within its character limit')

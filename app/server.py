@@ -1,5 +1,5 @@
 """Fixture-only web service; stdlib, SQLite, no provider key in process."""
-import argparse, hashlib, hmac, io, json, os, re, sqlite3, subprocess, time, urllib.request, urllib.parse, wave
+import argparse, hashlib, hmac, io, json, os, re, secrets, sqlite3, subprocess, time, urllib.request, urllib.parse, wave
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,6 +13,11 @@ NARRATION_MAX_SECONDS=40
 NARRATION_ATTEMPTS=2
 MAX_DAILY_AUDIO=50
 MAX_SESSIONS=200
+SCHEMA=5
+AWAY_GAP=600
+CONTRIB={'correct','answer_question','review'}
+DESK_ALLOWED=CONTRIB|{'boundary','revoke'}
+MAX_DESKS=3
 
 def db():
     DB.parent.mkdir(parents=True,exist_ok=True)
@@ -22,6 +27,8 @@ def db():
     CREATE TABLE IF NOT EXISTS clips(id TEXT PRIMARY KEY,session TEXT NOT NULL,data BLOB NOT NULL,transcript TEXT NOT NULL,FOREIGN KEY(session) REFERENCES sessions(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS audio_usage(day TEXT PRIMARY KEY, count INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS demo_narration(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
+    CREATE TABLE IF NOT EXISTS narration_cache(key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
+    CREATE TABLE IF NOT EXISTS desks(token TEXT PRIMARY KEY, session TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(session) REFERENCES sessions(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS demo_narration_pcm(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL, last INTEGER NOT NULL, data BLOB);
     ''');return c
 
@@ -36,9 +43,25 @@ def session(c,sid):
     if sid and c.execute('SELECT 1 FROM sessions WHERE id=?',(sid,)).fetchone():return sid,False
     c.execute('BEGIN IMMEDIATE')
     if c.execute('SELECT count(*) FROM sessions').fetchone()[0]>=MAX_SESSIONS:raise ValueError('Demo capacity reached. Try later.')
-    sid=core.uid()+core.uid();c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(sid,core.uid(),core.canonical(core.initial(domain.WELCOME)),core.now()));c.commit();return sid,True
+    sid=core.uid()+core.uid();c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(sid,core.uid(),core.canonical(core.initial(domain.RICE)),core.now()));c.commit();return sid,True
 
-def apply(s,action,p,c,sid):
+def desk_hash(tok):return hashlib.sha256(tok.encode()).hexdigest()
+
+def desk_session(c,tok):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{20,64}',tok or ''):raise PermissionError('This desk link is not valid')
+    r=c.execute('SELECT session FROM desks WHERE token=?',(desk_hash(tok),)).fetchone()
+    if not r:raise PermissionError('This desk link is not valid or was withdrawn')
+    return r['session']
+
+def apply(s,action,p,c,sid,who='learner'):
+    if action in CONTRIB and who=='learner':raise PermissionError("Only Nana can approve this. Step into Nana's desk first.")
+    via={'demo':'demo','desk':'linked_desk'}.get(who,'demo')
+    if action=='desk_link':
+        if who!='learner':raise PermissionError('Only the learner session can create a desk link')
+        if s['revoked']:raise ValueError('Source withdrawn')
+        if c.execute('SELECT count(*) FROM desks WHERE session=?',(sid,)).fetchone()[0]>=MAX_DESKS:raise ValueError('Three desk links are already open')
+        tok=secrets.token_urlsafe(24);c.execute('INSERT INTO desks VALUES(?,?,?)',(desk_hash(tok),sid,core.now()));core.event(s,'desk_link_created');return {'token':tok}
+    if action=='flag_gap':return core.flag_gap(s,p.get('context',{}))
     if action=='attempt':
         clip=p.get('clip')
         if clip and not c.execute('SELECT 1 FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone():raise ValueError('Invalid recording')
@@ -51,11 +74,11 @@ def apply(s,action,p,c,sid):
             r=c.execute('SELECT transcript FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone()
             if not r:raise ValueError('Invalid audio source')
             media=clip
-        return core.correct(s,p['condition'],p['answer'],str(p['note']),p.get('approved') is True,media)
+        return core.correct(s,p['condition'],p['answer'],str(p['note']),p.get('approved') is True,media,via)
     if action=='boundary':return {'result':core.evaluate(core.active(s),p.get('context',{}))}
     if action=='request_question':return core.request_question(s)
     if action=='manual_tick':return {'queued':core.tick(s,'manual_ui')}
-    if action=='answer_question':return core.respond(s,p['question'],p['answer'],p.get('approved') is True)
+    if action=='answer_question':return core.respond(s,p['question'],p['answer'],p.get('approved') is True,via)
     if action=='teachback':
         if s['revoked'] or not core.active(s):raise ValueError('Source revoked')
         t=str(p.get('text','')).strip()[:1000];clip=p.get('clip')
@@ -69,10 +92,10 @@ def apply(s,action,p,c,sid):
     if action=='review':
         t=next((x for x in s['teachbacks'] if x['id']==p.get('id') and x['status']=='AWAITING_CONTRIBUTOR'),None)
         if s['revoked'] or not t or p.get('approved') is not True or p.get('decision') not in ('APPROVED','NEEDS_ADJUSTMENT'):raise ValueError('Explicit review required')
-        t['status']=p['decision'];t['review_note']=str(p.get('note',''))[:500];core.event(s,'teachback_review',item=t['id']);return t
+        t['status']=p['decision'];t['review_note']=str(p.get('note',''))[:500];core.event(s,'teachback_review',item=t['id'],via=via);return t
     if action=='revoke':
         if p.get('confirmed') is not True:raise ValueError('Confirm withdrawal')
-        core.revoke(s);c.execute('DELETE FROM clips WHERE session=?',(sid,));return {'revoked':True}
+        core.revoke(s);c.execute('DELETE FROM clips WHERE session=?',(sid,));c.execute('DELETE FROM desks WHERE session=?',(sid,));return {'revoked':True}
     raise ValueError('Unknown action')
 
 def validate_wave(data):
@@ -112,8 +135,8 @@ def narration_wav(pcm, rate=NARRATION_RATE):
         w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate);w.writeframes(pcm)
     return output.getvalue()
 
-def synthesize_demo():
-    req=urllib.request.Request(gateway()+'/v1/speak?model=aura-2-thalia-en&encoding=linear16&container=none&sample_rate=24000&mip_opt_out=true',data=json.dumps({'text':core.WELCOME_TEXT}).encode(),headers={'Content-Type':'application/json'},method='POST')
+def synthesize_demo(text=core.WELCOME_TEXT):
+    req=urllib.request.Request(gateway()+'/v1/speak?model=aura-2-thalia-en&encoding=linear16&container=none&sample_rate=24000&mip_opt_out=true',data=json.dumps({'text':text}).encode(),headers={'Content-Type':'application/json'},method='POST')
     with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r:
         if r.headers.get_content_type()!='audio/l16':
             raise ValueError('Unexpected narration response audio format')
@@ -123,10 +146,17 @@ def synthesize_demo():
         pcm=r.read(NARRATION_RATE*2*NARRATION_MAX_SECONDS+1)
     return narration_wav(pcm)
 
-def demo_allowed(s):
+def narration_text(s,which):
+    """Only fixed fictional fixture sentences may be synthesized; never user text."""
     r=core.active(s)
-    return bool(r and r['version']==1 and r['source']['kind']=='fictional fixture' and r['source']['text']==core.WELCOME_TEXT and r['source']['media'] is None and core.profile(s)['title']==domain.WELCOME['title'])
+    if not r or s['revoked']:return None
+    if which=='v1':
+        ok=r['version']==1 and r['source']['kind']=='fictional fixture' and r['source']['media'] is None
+        return r['source']['text'] if ok and r['source']['text'] in (core.WELCOME_TEXT,domain.RICE_TEXT) else None
+    if which=='note' and core.profile(s)['title']==domain.RICE['title'] and s['versions'][0]['source']['kind']=='fictional fixture':return domain.RICE['exception']['note']
+    return None
 
+def narration_key(text):return hashlib.sha256(text.encode()).hexdigest()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -138,56 +168,76 @@ class Handler(BaseHTTPRequestHandler):
     def sid(self):
         cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''));v=cookie.get('ht');return v.value if v and re.fullmatch('[a-f0-9]{64}',v.value) else None
     def handle_error(self,e):
-        self.send({'error':str(e) if isinstance(e,ValueError) else 'Request failed. No change was applied.'},400 if isinstance(e,(ValueError,KeyError,TypeError)) else 503)
+        self.send({'error':str(e) if isinstance(e,(ValueError,PermissionError)) else 'Request failed. No change was applied.'},403 if isinstance(e,PermissionError) else 400 if isinstance(e,(ValueError,KeyError,TypeError)) else 503)
     def do_GET(self):
         try:
             path=urllib.parse.urlsplit(self.path).path
+            if re.fullmatch(r'/nana/[A-Za-z0-9_-]{20,64}',path):return self.send((ROOT/'index.html').read_bytes(),typ='text/html; charset=utf-8')
             assets={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
             if path in assets:
                 name,kind=assets[path];return self.send((ROOT/name).read_bytes(),typ=kind)
-            if path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':4,'revision':os.environ.get('HT_REVISION','local')})
+            if path=='/health':return self.send({'status':'ok','mode':'fixture','gateway':'not tested by health endpoint','state_schema':SCHEMA,'revision':os.environ.get('HT_REVISION','local')})
             with db() as c:
                 if path=='/api/state':
-                    sid,fresh=session(c,self.sid());s,csrf=load(c,sid);return self.send({'state':core.public(s),'csrf':csrf},cookie=sid if fresh else None)
+                    desk=self.headers.get('X-HT-Desk')
+                    if desk:
+                        s,_=load(c,desk_session(c,desk));return self.send({'state':core.public(s),'csrf':'','desk':True})
+                    sid,fresh=session(c,self.sid());s,csrf=load(c,sid);now=core.now();since=s.get('seen',now);away=[]
+                    if not fresh and now-since>=AWAY_GAP:away=core.away(s,since)
+                    if now-since>=30:
+                        c.execute('BEGIN IMMEDIATE');s['seen']=now;save(c,sid,s);c.commit()
+                    return self.send({'state':core.public(s),'csrf':csrf,'away':{'since':since,'items':away} if away else None},cookie=sid if fresh else None)
                 if self.path.startswith('/api/clip/'):
-                    clip=self.path.rsplit('/',1)[-1];r=c.execute('SELECT data FROM clips WHERE id=? AND session=?',(clip,self.sid())).fetchone();return self.send(bytes(r[0]),typ='audio/wav') if r else self.send({'error':'Not found'},404)
+                    desk=self.headers.get('X-HT-Desk');owner=desk_session(c,desk) if desk else self.sid()
+                    clip=self.path.rsplit('/',1)[-1];r=c.execute('SELECT data FROM clips WHERE id=? AND session=?',(clip,owner)).fetchone();return self.send(bytes(r[0]),typ='audio/wav') if r else self.send({'error':'Not found'},404)
             return self.send({'error':'Not found'},404)
         except Exception as e:self.handle_error(e)
     def narration(self,sid):
         if not sid or self.headers.get('X-HT-Narration')!='demo-only':raise ValueError('Explicit demo narration request required')
         n=int(self.headers.get('Content-Length','0'))
-        if n!=2 or self.rfile.read(n)!=b'{}':raise ValueError('Fixed demo narration only')
+        try:which=json.loads(self.rfile.read(n) if 0<n<=40 else b'x').get('which')
+        except Exception:raise ValueError('Fixed demo narration only')
+        if which not in ('v1','note'):raise ValueError('Fixed demo narration only')
         with db() as c:
             c.execute('BEGIN IMMEDIATE');s,csrf=load(c,sid)
             if not hmac.compare_digest(self.headers.get('X-HT-CSRF',''),csrf):return self.send({'error':'Invalid session authorization'},403)
-            if not demo_allowed(s):raise ValueError('Only the original fictional welcome instruction can be narrated')
-            old=c.execute('SELECT data FROM demo_narration WHERE id=1').fetchone()
-            if old and old['data']:return self.send(bytes(old['data']),typ='audio/wav')
-            row=c.execute('SELECT * FROM demo_narration_pcm WHERE id=1').fetchone()
+            text=narration_text(s,which)
+            if not text:raise ValueError('Only fixed fictional fixture sentences can be narrated')
+            key=narration_key(text)
+            if text==core.WELCOME_TEXT:
+                for tbl in ('demo_narration','demo_narration_pcm'):
+                    old=c.execute(f'SELECT data FROM {tbl} WHERE id=1').fetchone()
+                    if old and old['data']:return self.send(bytes(old['data']),typ='audio/wav')
+            row=c.execute('SELECT * FROM narration_cache WHERE key=?',(key,)).fetchone()
             if row and row['data']:return self.send(bytes(row['data']),typ='audio/wav')
             if row and (row['attempts']>=NARRATION_ATTEMPTS or core.now()-row['last']<60):raise ValueError('Narration unavailable or already being prepared; use device voice')
-            c.execute('INSERT INTO demo_narration_pcm VALUES(1,1,?,NULL) ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,last=excluded.last',(core.now(),));c.commit()
-        try:data=synthesize_demo()
+            c.execute('INSERT INTO narration_cache VALUES(?,1,?,NULL) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1,last=excluded.last',(key,core.now()));c.commit()
+        try:data=synthesize_demo(text)
         except Exception as e:
-            # Non-sensitive diagnostic only; no audio, text, tokens or URLs.
             import sys
             print('Narration failure:',type(e).__name__,getattr(e,'code',''),file=sys.stderr,flush=True)
             return self.send({'error':'Demo narration unavailable; use device voice'},503)
         with db() as c:
-            c.execute('UPDATE demo_narration_pcm SET data=? WHERE id=1',(data,));c.commit()
-            s,_=load(c,sid)
-            if not demo_allowed(s):raise ValueError('Source changed while preparing narration')
+            c.execute('UPDATE narration_cache SET data=? WHERE key=?',(data,key));c.commit()
         return self.send(data,typ='audio/wav')
     def do_POST(self):
         try:
             sid=self.sid()
             if self.path=='/api/narration':return self.narration(sid)
-            if not sid:raise ValueError('Open a demo session first')
+            desk=self.headers.get('X-HT-Desk')
+            if not sid and not desk:raise ValueError('Open a demo session first')
             n=int(self.headers.get('Content-Length','0'));audio=self.path=='/api/audio'
             if not 0<n<=(MAX_AUDIO if audio else 20000):raise ValueError('Invalid request size')
             with db() as c:
-                c.execute('BEGIN IMMEDIATE');s,csrf=load(c,sid)
-                if not hmac.compare_digest(self.headers.get('X-HT-CSRF',''),csrf):return self.send({'error':'Invalid session authorization'},403)
+                c.execute('BEGIN IMMEDIATE');who='learner'
+                if desk and desk!='demo':sid=desk_session(c,desk);who='desk'
+                s,csrf=load(c,sid)
+                if who=='desk':
+                    if audio or self.path!='/api/action':raise PermissionError('Desk links can only act on approvals')
+                elif not hmac.compare_digest(self.headers.get('X-HT-CSRF',''),csrf):return self.send({'error':'Invalid session authorization'},403)
+                elif desk=='demo':
+                    if not s.get('desk_demo',True):raise PermissionError('Demo desk is not enabled for this session')
+                    who='demo'
                 if audio:
                     if self.headers.get('X-HT-Consent')!='fixture-only' or s['revoked']:raise ValueError('Explicit fixture-only consent required')
                     if self.headers.get('Content-Type')!='audio/wav':raise ValueError('PCM WAV required')
@@ -203,9 +253,11 @@ class Handler(BaseHTTPRequestHandler):
                     if prior:return self.send({'state':core.public(s),'result':prior['result']})
                     if len(s['requests'])>=120 and action!='revoke':raise ValueError('Demo action quota reached')
                     if s['revoked'] and action!='boundary':raise ValueError('This source is withdrawn; start a fresh session in another private window')
+                    if who=='desk' and action not in DESK_ALLOWED:raise PermissionError('Not available from a desk link')
                     if action=='create_skill':
                         if p.get('approved') is not True:raise ValueError('Explicit contributor approval required')
                         if p.get('template')=='welcome':new=core.initial(domain.WELCOME)
+                        elif p.get('template')=='rice':new=core.initial(domain.RICE)
                         elif p.get('template')=='custom':
                             d=domain.custom(p);source=domain.clean(p.get('source'),1000);new=core.initial(d,source,seed=False)
                         else:raise ValueError('Unknown practice template')
@@ -222,8 +274,9 @@ class Handler(BaseHTTPRequestHandler):
                             c.execute('INSERT INTO clips VALUES(?,?,?,?)',(clip_id,new_sid,recording['data'],recording['transcript']))
                             c.execute('DELETE FROM clips WHERE id=? AND session=?',(p['clip'],sid))
                         c.commit();return self.send({'state':core.public(new),'csrf':new_csrf,'result':{'created':True}},cookie=new_sid)
-                    result=apply(s,action,p,c,sid)
-                    if action!='revoke':s['requests'][rid]={'hash':sig,'result':result}
+                    result=apply(s,action,p,c,sid,who)
+                    if action!='revoke':s['requests'][rid]={'hash':sig,'result':{'created':True} if action=='desk_link' else result}
+                    if who!='desk':s['seen']=core.now()
                     save(c,sid,s);c.commit();return self.send({'state':core.public(s),'result':result})
                 else:return self.send({'error':'Not found'},404)
             # Provider call outside SQLite lock. Fail honestly; quota counts attempts.

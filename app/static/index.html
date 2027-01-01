@@ -3,46 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Home Tongue — Living Knowledge</title>
-  <link rel="stylesheet" href="/style.css?r8">
+  <meta name="theme-color" content="#f6efe2">
+  <title>Home Tongue — the “it depends” in Nana’s recipes</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='20' fill='%23c8432b'/%3E%3Cpath d='M11 20h18v6a5 5 0 0 1-5 5h-8a5 5 0 0 1-5-5z' fill='%23fffaf0'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css?r9">
 </head>
 <body>
-  <header>
-    <a class="brand" href="#practice" data-nav="practice" aria-label="Home Tongue home">
-      <span class="mark" aria-hidden="true">∿</span>
-      <span>home<span class="brand-accent">tongue.</span></span>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="#cook" data-go="cook" aria-label="Home Tongue">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#c8432b"/><path d="M11 20h18v6a5 5 0 0 1-5 5h-8a5 5 0 0 1-5-5z" fill="#fffaf0"/><path d="M15 16c-2-2 2-3 0-5M21 16c-2-2 2-3 0-5M27 16c-2-2 2-3 0-5" fill="none" stroke="#fffaf0" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span class="brand-word">Home <em>Tongue</em></span>
     </a>
-    <div class="header-right">
-      <div class="role-switch" role="group" aria-label="Sandbox role">
-        <button type="button" data-role="learner" class="role-btn active" aria-pressed="true">Learner</button>
-        <button type="button" data-role="contributor" class="role-btn" aria-pressed="false">Contributor</button>
-      </div>
-      <span class="mode" title="Solo judge sandbox with seeded example history and fictional role switching">Fictional sandbox</span>
+    <nav class="tabs" aria-label="Sections" id="tabs">
+      <button type="button" data-go="cook" class="tab">Cook</button>
+      <button type="button" data-go="book" class="tab">Notebook</button>
+    </nav>
+    <div class="top-right">
+      <button type="button" id="desk-btn" class="desk-btn" aria-haspopup="dialog">Nana’s desk <span id="desk-count" class="count" hidden></span></button>
+      <button type="button" id="more-btn" class="more-btn" aria-label="More" aria-haspopup="dialog">⋯</button>
     </div>
   </header>
-  <div class="shell">
-    <aside>
-      <div class="side-title">Sandbox views</div>
-      <nav aria-label="Product views">
-        <button type="button" data-nav="practice" data-view="practice" class="active">Practice</button>
-        <button type="button" data-nav="impact" data-view="impact">Rule &amp; Impact</button>
-        <button type="button" data-nav="handoff" data-view="handoff">Teach &amp; Agent</button>
-      </nav>
-      <div class="side-bottom">
-        <strong>One rule, human-owned.</strong>
-        <p>Demo role switch lets one judge try both roles. Only the Contributor role can approve a rule change.</p>
-        <button type="button" class="side-link" data-nav="create">Choose or create a practice</button>
-      </div>
-    </aside>
-    <main id="main" aria-live="polite">
-      <p class="loading-msg">Opening your practice room…</p>
-    </main>
-  </div>
-  <footer>
-    <span>Carry it forward.</span>
-    <span>Fictional routines · English · <button type="button" class="footer-link" data-nav="create">Switch or create practice</button></span>
-  </footer>
+  <main id="main" tabindex="-1" aria-live="polite"><p class="loading">Warming the pot…</p></main>
+  <div id="sheet-back" class="sheet-back" hidden></div>
+  <aside id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></aside>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/app.js?r8" defer></script>
+  <script src="/app.js?r9" defer></script>
 </body>
 </html>

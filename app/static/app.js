@@ -1,532 +1,105 @@
 'use strict';
+/* Home Tongue — one story: cook → Nana speaks → the page turns → two new pots → pass it on. */
 
-let state, csrf, view = 'practice', role = 'learner', selected = null, busy = false;
-let boundaryResult = null, boundaryOpen = false, audioId = null;
-let recorder = null, recordTimer = null, activeStream = null, narrationURL = null, narrationStatus = '';
+const TOKEN = (location.pathname.match(/^\/nana\/([A-Za-z0-9_-]{20,64})$/) || [])[1] || null;
+const CONTRIB = new Set(['correct', 'answer_question', 'review']);
+let state, csrf, away = null, tab = 'cook', sheet = null, busy = false, last = null;
+let mapSel = null, probe = {}, probeOut = null, audioId = null, recorder = null, recTimer = null;
+let player = null, playerURL = null, aiBlocked = {}, voiceNote = '';
 
-const VIEWS = new Set(['practice', 'impact', 'handoff', 'create']);
 const $ = s => document.querySelector(s);
 const E = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = t => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const tag = (t, k = '') => `<span class="tag ${k}">${E(t)}</span>`;
-const btn = (t, id, kind = '', extra = '') => `<button type="button" class="btn ${kind}" id="${id}" ${extra}>${E(t)}</button>`;
-const navBtn = (t, target, kind = '') => `<button type="button" class="btn ${kind}" data-nav="${target}">${E(t)}</button>`;
-const panel = (s, k = '') => `<section class="panel ${k}">${s}</section>`;
-const title = (label, h, p) => `<div class="eyebrow">${E(label)}</div><h1>${E(h)}</h1><p class="intro">${E(p)}</p>`;
-const context = c => `<div class="context">${Object.entries(c).map(([k, v]) => `<div><small>${E(k)}</small><strong>${E(v)}</strong></div>`).join('')}</div>`;
 const active = () => state.versions[state.versions.length - 1];
-const latest = () => state.missions.find(m => m.status === 'PENDING');
-const actionLabel = a => state.actions[a] || 'Withdrawn';
-const statusLabel = s => ({
-  SUPPORTED: 'Supported',
-  NEEDS_REVIEW: 'Needs review',
-  REVIEW_REQUIRED: 'Review required',
-  REVOKED: 'Withdrawn',
-  SELF_PRACTICE: 'Saved for self',
-  AWAITING_CONTRIBUTOR: 'Awaiting Contributor',
-  APPROVED: 'Approved',
-  NEEDS_ADJUSTMENT: 'Needs adjustment'
-}[s] || s.replaceAll('_', ' '));
-
-function toast(t) {
-  const box = $('#toast');
-  box.textContent = t;
-  box.classList.add('show');
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => box.classList.remove('show'), 4000);
-}
-
-function on(id, fn) {
-  const el = $('#' + id);
-  if (el) el.addEventListener('click', fn);
-}
-
-function stopMedia() {
-  if (narrationURL) { URL.revokeObjectURL(narrationURL); narrationURL = null; }
-  narrationStatus = '';
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  if (recorder?.state === 'recording') recorder.stop();
-}
-
-function hashToView() {
-  const h = window.location.hash.replace(/^#/, '').trim();
-  return VIEWS.has(h) ? h : 'practice';
-}
-
-function setRole(next) {
-  if (next !== 'learner' && next !== 'contributor') return;
-  role = next;
-  try { sessionStorage.setItem('ht_role', role); } catch (_) {}
-  render();
-  toast(role === 'contributor' ? 'Demo role: Contributor (can approve rule changes & reviews).' : 'Demo role: Learner (practise independently).');
-}
-
-function nav(v, pushHash = true) {
-  if (!VIEWS.has(v)) v = 'practice';
-  stopMedia();
-  view = v;
-  selected = null;
-  audioId = null;
-  if (pushHash && window.location.hash !== '#' + v) {
-    history.replaceState(null, '', '#' + v);
-  }
-  render();
-  window.scrollTo({ top: 0, behavior: 'instant' });
-}
-
-function acceptState(x) {
-  if (!x.state?.domain || !x.state?.learning || !('transfer' in x.state)) {
-    throw Error('The browser received an older application response. Reload this preview.');
-  }
-  state = x.state;
-  if (x.csrf) csrf = x.csrf;
-}
-
-async function refresh() {
-  const r = await fetch('/api/state?schema=4', { cache: 'no-store' });
-  const x = await r.json();
-  if (!r.ok) throw Error(x.error || 'Could not load state');
-  acceptState(x);
-  render();
-}
-
-async function post(action, p = {}) {
-  if (busy) return undefined;
-  busy = true;
-  document.querySelectorAll('main button').forEach(b => b.disabled = true);
-  try {
-    const r = await fetch('/api/action', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-HT-CSRF': csrf },
-      body: JSON.stringify({ action, request_id: crypto.randomUUID(), ...p })
-    });
-    const x = await r.json();
-    if (!r.ok) throw Error(x.error || 'Request failed');
-    acceptState(x);
-    return x.result;
-  } catch (e) {
-    toast(e.message);
-    return undefined;
-  } finally {
-    busy = false;
-    document.querySelectorAll('main button').forEach(b => b.disabled = false);
-  }
-}
-
-function speak() {
-  if (!('speechSynthesis' in window)) {
-    toast('Device voice unavailable; read the approved instruction above.');
-    return;
-  }
-  const u = new SpeechSynthesisUtterance(active().source.text);
-  u.lang = 'en-US';
-  u.rate = 0.94;
-  const voices = speechSynthesis.getVoices().filter(v => v.lang?.toLowerCase().startsWith('en'));
-  const preferred =
-    voices.find(v => /premium|enhanced|natural|neural/i.test(v.name) && v.localService) ||
-    voices.find(v => /samantha|ava|allison|serena/i.test(v.name) && v.localService) ||
-    voices.find(v => v.lang === 'en-US' && v.localService);
-  if (preferred) u.voice = preferred;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
-}
-
-function demoNarrationAvailable() {
-  const r = active();
-  return state.domain.title === 'Welcome someone into our home' && r.version === 1 && r.source.kind === 'fictional fixture' && !r.source.media;
-}
-
-async function narrate() {
-  const b = $('#natural-voice'), slot = $('#narration');
-  if (!b || !slot) return;
-  b.disabled = true;
-  narrationStatus = 'Preparing fictional AI demo voice…';
-  slot.textContent = narrationStatus;
-  try {
-    const response = await fetch('/api/narration', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-HT-CSRF': csrf, 'X-HT-Narration': 'demo-only' },
-      body: '{}'
-    });
-    if (!response.ok) {
-      const x = await response.json();
-      throw Error(x.error || 'AI voice unavailable');
-    }
-    if (narrationURL) URL.revokeObjectURL(narrationURL);
-    narrationURL = URL.createObjectURL(await response.blob());
-    if (!$('#narration')) return;
-    const target = $('#narration');
-    target.textContent = 'AI demo voice (Deepgram Aura-2, fictional sample — not a family recording)';
-    const player = document.createElement('audio');
-    player.controls = true;
-    player.src = narrationURL;
-    target.appendChild(player);
-    player.play().catch(() => {});
-  } catch (e) {
-    narrationStatus = /device voice/i.test(e.message) ? `${e.message}.` : `${e.message} — use Device voice above.`;
-    if ($('#narration')) $('#narration').textContent = narrationStatus;
-    toast('AI voice unavailable — use device voice.');
-  } finally {
-    if ($('#natural-voice')) $('#natural-voice').disabled = false;
-  }
-}
+const prev = () => state.versions.length > 1 ? state.versions[state.versions.length - 2] : null;
+const pending = () => state.missions.find(m => m.status === 'PENDING');
+const key = c => Object.keys(state.axes).map(k => c[k]).join('|');
+const persona = () => state.domain.persona || 'the contributor';
+const isRice = () => state.domain.title === "Nana Rose's Sunday rice";
+const label = a => state.actions[a] || 'Withdrawn';
+const VIA = { demo: 'you, playing Nana (demo)', linked_desk: 'Nana, from her private link' };
 
 function evalRule(r, c) {
   if (!r || r.revoked) return 'ASK';
   const a = [...new Set(r.body.filter(x => Object.entries(x.when).every(([k, v]) => c[k] === v)).map(x => x.answer))];
   return a.length === 1 ? a[0] : 'ASK';
 }
-
 function cells() {
   let cs = [{}];
   for (const [k, vs] of Object.entries(state.axes)) cs = cs.flatMap(c => vs.map(v => ({ ...c, [k]: v })));
   return cs;
 }
+const changed = c => prev() && evalRule(prev(), c) !== evalRule(active(), c);
+const phrase = (k, v) => state.domain.phrases?.[k]?.[v] || `${k}: ${v}`;
+const facts = c => Object.keys(state.axes).map(k => phrase(k, c[k]));
+const short = c => Object.keys(state.axes).map(k => c[k]).join(' · ');
 
-function scene(c) {
-  if (state.domain.title === 'Welcome someone into our home' && c['guest preference'] && c.room) {
-    return `<p class="scenario-story">A guest arrives ${c.arrival === 'unexpected' ? 'without notice' : 'as expected'} for a ${E(c.visit)} visit. They prefer ${c['guest preference'] === 'quiet' ? 'quiet' : 'conversation'}, and the room is ${E(c.room)}. What would you do first?</p>`;
-  }
-  return '<p class="scenario-story">Consider these four conditions together. What would you do first?</p>';
+function toast(t) {
+  const b = $('#toast'); b.textContent = t; b.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => b.classList.remove('show'), 4200);
 }
 
-function ruleCard() {
-  const r = active();
-  const hasMedia = Boolean(r.source.media);
-  const canAI = demoNarrationAvailable();
-  return `<section class="rule-card" aria-label="Approved instruction">
-    <div class="row">
-      <div class="eyebrow">Approved instruction · v${r.version}</div>
-      ${tag(role === 'contributor' ? 'Contributor view' : 'Human approved')}
-    </div>
-    <blockquote class="source-quote">${E(r.source.text)}</blockquote>
-    <div class="audio-bar">
-      ${hasMedia ? `<audio controls src="/api/clip/${E(r.source.media)}"></audio>` : btn('Device voice', 'listen', 'rule-audio-btn')}
-      ${canAI ? btn('AI demo voice', 'natural-voice', 'rule-audio-btn') : ''}
-    </div>
-    <p class="audio-note">${E(hasMedia ? 'Recorded source clip.' : canAI ? 'Fictional example · AI demo voice uses Deepgram Aura-2 when live; Device voice works offline.' : 'Device voice reads the current approved rule aloud.')}</p>
-    <div id="narration" class="narration" role="status">${narrationURL ? 'AI demo voice ready — press Device voice or play again.' : E(narrationStatus)}</div>
-  </section>`;
+/* ---------- network ---------- */
+function headers(action) {
+  const h = { 'Content-Type': 'application/json' };
+  if (TOKEN) h['X-HT-Desk'] = TOKEN; else { h['X-HT-CSRF'] = csrf; if (CONTRIB.has(action)) h['X-HT-Desk'] = 'demo'; }
+  return h;
+}
+function accept(x) {
+  if (!x.state?.domain || !('transfer' in x.state)) throw Error('Reload: the page is older than the server.');
+  state = x.state; if (x.csrf) csrf = x.csrf;
+}
+async function load() {
+  const r = await fetch('/api/state?schema=5', { cache: 'no-store', headers: TOKEN ? { 'X-HT-Desk': TOKEN } : {} });
+  const x = await r.json(); if (!r.ok) throw Error(x.error || 'Could not open the kitchen');
+  accept(x); if (x.away) away = x.away; render();
+}
+async function post(action, p = {}) {
+  if (busy) return undefined;
+  busy = true; document.body.classList.add('busy');
+  try {
+    const r = await fetch('/api/action', { method: 'POST', headers: headers(action), body: JSON.stringify({ action, request_id: crypto.randomUUID(), ...p }) });
+    const x = await r.json(); if (!r.ok) throw Error(x.error || 'That did not work');
+    accept(x); return x.result === undefined ? null : x.result;
+  } catch (e) { toast(e.message); return undefined; }
+  finally { busy = false; document.body.classList.remove('busy'); }
 }
 
-function progress() {
-  const r = active(), l = state.learning;
-  const seeded = state.attempts.filter(a => a.seed).length;
-  const seededReview = state.attempts.filter(a => a.seed && a.status === 'REVIEW_REQUIRED').length;
-  return panel(`<div class="solo-status">
-    <div>
-      <strong>Your session progress · v${r.version}</strong>
-      <p class="sub">${seeded ? `${seeded} seeded demo decision${seeded === 1 ? '' : 's'} shown separately in Rule & Impact${seededReview ? ` (${seededReview} flagged for review)` : ''}.` : 'No seeded history in this custom practice.'}</p>
-    </div>
-    <div class="solo-count">
-      <strong>${l.supported}/${l.total}</strong>
-      <small>Supported by v${r.version}</small>
-    </div>
-  </div>
-  <progress class="learning-bar" max="${l.total}" value="${l.supported}" aria-label="Current decisions supported by approved rule"></progress>
-  <div class="status-line">
-    <span>${l.needs_practice} of your decisions to revisit</span>
-    <span>${l.pending_review || l.pending_question ? 'Contributor input pending · practice stays open' : 'Practice independently at your pace'}</span>
-  </div>`);
+/* ---------- voice (natural if live, device otherwise) ---------- */
+function stopAudio() {
+  if (player) { player.pause(); player = null; }
+  if (playerURL) { URL.revokeObjectURL(playerURL); playerURL = null; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+function deviceSpeak(text) {
+  if (!('speechSynthesis' in window)) { toast('No voice available on this device — read the note instead.'); return; }
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = 0.93;
+  const vs = speechSynthesis.getVoices().filter(v => v.lang?.toLowerCase().startsWith('en'));
+  u.voice = vs.find(v => /premium|enhanced|natural|neural/i.test(v.name) && v.localService) || vs.find(v => /samantha|ava|allison|serena/i.test(v.name)) || vs.find(v => v.lang === 'en-US') || null;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+async function hear(which, text, btn) {
+  stopAudio();
+  const canAI = !TOKEN && isRice() && !aiBlocked[which];
+  const st = btn?.parentElement?.querySelector('.voice-status');
+  if (btn) btn.disabled = true;
+  try {
+    if (!canAI) throw Error('device');
+    if (st) st.textContent = 'Preparing a natural voice…';
+    const r = await fetch('/api/narration', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-HT-CSRF': csrf, 'X-HT-Narration': 'demo-only' }, body: JSON.stringify({ which }) });
+    if (!r.ok) throw Error('ai');
+    playerURL = URL.createObjectURL(await r.blob()); player = new Audio(playerURL);
+    if (st) st.textContent = 'Synthetic voice (Deepgram Aura-2) reading a fictional note — not a real person.';
+    await player.play();
+  } catch (e) {
+    if (e.message === 'ai') aiBlocked[which] = true;
+    if (st) st.textContent = 'Device voice (the natural voice is only available when running on a Sprite).';
+    deviceSpeak(text);
+  } finally { if (btn) btn.disabled = false; }
 }
 
-function transferCard(showAction = false) {
-  const t = state.transfer;
-  if (!t) return '';
-  const both = t.supported === t.cases.length;
-  const diff = Object.keys(t.cases[0].context).filter(k => t.cases[0].context[k] !== t.cases[1].context[k]);
-  return panel(`<div class="row">
-    <div>
-      <div class="eyebrow">Transfer check · v${t.from_version} → v${t.version}</div>
-      <h2>Two contrasting cases</h2>
-    </div>
-    ${tag(both ? 'Both supported' : `${t.supported}/2 supported`, both ? '' : 'warn')}
-  </div>
-  <p>One unseen case needs the updated rule; the closest neighbour still follows the original rule.</p>
-  <div class="contrast-delta">Only difference: ${E(diff.join(' · '))}</div>
-  <div class="contrast-pair">
-    ${t.cases.map((c, i) => `<div class="contrast-case ${c.status === 'SUPPORTED' ? 'passed' : ''}">
-      <small>CASE ${i === 0 ? 'A · Changed' : 'B · Unchanged'}</small>
-      <strong>${E(Object.entries(c.context).filter(([k]) => diff.includes(k)).map(([k, v]) => `${k}: ${v}`).join(' · '))}</strong>
-      <span>${E(Object.entries(c.context).filter(([k]) => !diff.includes(k)).map(([, v]) => v).join(' · '))}</span>
-      <span>${E(c.status === 'SUPPORTED' ? 'Matches approved rule' : c.status === 'NEEDS_PRACTICE' ? 'Needs another try' : 'Not tried yet')}</span>
-    </div>`).join('')}
-  </div>
-  ${showAction ? `<div class="spacer"></div><div class="btn-row">${navBtn('Try the next case in Practice', 'practice')}${navBtn('Teach it back', 'handoff', 'secondary')}</div>` : ''}`, 'transfer-card');
-}
-
-function boundaryCard() {
-  return panel(`<div class="row">
-    <div>
-      <h3>Not every situation is covered.</h3>
-      <p class="sub">When a condition falls outside the approved record, the app must abstain instead of guessing.</p>
-    </div>
-    ${btn(boundaryOpen ? 'Hide test' : 'Test unsupported case', 'toggle-boundary', 'weak')}
-  </div>
-  ${boundaryOpen ? `<div class="spacer"></div>
-    <p class="sub">Try asking the rule engine about a situation with an unapproved condition:</p>
-    <div class="spacer"></div>
-    <div class="btn-row">
-      <button type="button" class="btn secondary boundary-try" data-case="unknown">Unknown condition ("guest mood: unknown")</button>
-      <button type="button" class="btn secondary boundary-try" data-case="missing">Missing condition (incomplete context)</button>
-    </div>
-    ${boundaryResult ? `<div class="boundary-result">
-      <div class="row">
-        <strong>Outside the approved record</strong>
-        <button type="button" class="btn weak btn-sm" id="dismiss-boundary">Dismiss</button>
-      </div>
-      <p class="boundary-msg">${E(actionLabel(boundaryResult.result))}</p>
-      <p class="sub boundary-meta">Tested: ${E(boundaryResult.label)} · Result: abstained safely without inventing a rule.</p>
-    </div>` : ''}` : ''}`, 'boundary-panel');
-}
-
-function practice() {
-  const m = latest(), last = state.attempts.filter(a => !a.seed).at(-1), r = active();
-  const headline =
-    m?.purpose === 'CONTRAST_CONTROL' ? 'Try the neighbouring case' :
-    m?.bridge ? 'Apply the updated rule' :
-    m?.purpose === 'TARGETED_PRACTICE' ? 'Try the principle again' :
-    m?.purpose === 'RECHECK' ? 'Recheck a previous decision' :
-    m?.purpose === 'REHEARSAL' ? 'Practise an illustrated case' :
-    'What would you do?';
-
-  const badge =
-    m?.purpose === 'CONTRAST_CONTROL' ? 'Contrast case' :
-    m?.bridge ? 'New case after correction' :
-    m?.purpose === 'TARGETED_PRACTICE' ? 'Targeted practice' :
-    m?.purpose === 'RECHECK' ? 'Recheck' :
-    m?.purpose === 'REHEARSAL' ? 'Rehearsal' :
-    'New situation';
-
-  return `<div class="practice-head">
-    <div>
-      <div class="eyebrow">Living knowledge practice</div>
-      <h1>${E(state.domain.title)}.</h1>
-      <p>Read the approved rule below, decide on a new situation, then switch to Contributor to see how one correction updates only what it affects.</p>
-    </div>
-    ${navBtn('Rule & Impact →', 'impact', 'weak')}
-  </div>` +
-  ruleCard() +
-  (m ? panel(`<div class="row">
-      <h2>${headline}</h2>
-      ${tag(badge, m.bridge ? 'warn' : '')}
-    </div>
-    ${scene(m.context)}
-    ${context(m.context)}
-    <div class="decisions" role="group" aria-label="Choose your action">
-      ${Object.entries(state.actions).map(([k, v]) => `<button type="button" class="choice ${selected === k ? 'selected' : ''}" data-answer="${k}" aria-pressed="${selected === k}"><span class="dot" aria-hidden="true"></span>${E(v)}</button>`).join('')}
-    </div>
-    <details class="fold">
-      <summary>Explain your choice (optional)</summary>
-      <label class="label" for="why">In your own words</label>
-      <textarea id="why" placeholder="I would… because…"></textarea>
-      ${recordUI('why')}
-    </details>
-    ${btn('Submit decision', 'submit', 'wide')}`) :
-  panel(`<h2>${last ? 'Decision recorded' : 'No pending case'}</h2>
-    ${last ? `<div class="result ${last.status === 'SUPPORTED' ? '' : 'warn'}">
-      <strong>${last.status === 'SUPPORTED' ? 'Matches the approved instruction' : 'This choice needs another try'}</strong>
-      <p>You chose: ${E(actionLabel(last.response))}</p>
-      <p>Approved action: ${E(actionLabel(last.expected))}</p>
-    </div>` : ''}
-    <div class="btn-row">
-      ${btn('Next case', 'next')}
-      ${navBtn('Rule & Impact', 'impact', 'secondary')}
-      ${navBtn('Teach it back', 'handoff', 'weak')}
-    </div>`)) +
-  transferCard(false) +
-  progress() +
-  boundaryCard() +
-  panel(`<div class="row">
-    <div>
-      <h3>${state.questions.some(q => q.status === 'PENDING') ? 'A follow-up question is ready' : 'Background practice agent'}</h3>
-      <p class="sub">${state.questions.some(q => q.status === 'PENDING') ? 'The Contributor can answer later; your practice continues uninterrupted.' : 'Prepares new cases and selects one high-value question when requested.'}</p>
-    </div>
-    ${navBtn(state.questions.some(q => q.status === 'PENDING') ? 'View question' : 'Open Teach & Agent', 'handoff', 'weak')}
-  </div>`);
-}
-
-function impact() {
-  const r = active(), old = state.versions.at(-2), all = cells();
-  const changed = old ? all.filter(c => evalRule(old, c) !== evalRule(r, c)) : [];
-  const affected = state.attempts.filter(a => a.status === 'REVIEW_REQUIRED');
-  const retained = state.attempts.filter(a => a.status === 'SUPPORTED');
-  const ex = state.domain.exception;
-
-  return title('Rule & Impact', old ? `Version ${old.version} → ${r.version}: what changed.` : 'One rule. Every affected decision.', 'Only an approved Contributor edit can change this rule. Past decisions keep their original version; only affected ones require review.') +
-  (role === 'learner'
-    ? panel(`<div><strong>Viewing as Learner (read-only)</strong><p class="sub">Switch to Contributor (demo) to approve a condition exception or withdraw this source.</p></div>${btn('Switch to Contributor (demo)', 'switch-contributor', 'secondary')}`, 'role-banner')
-    : panel(`<div><strong>Contributor mode (fictional sandbox)</strong><p class="sub">You can approve a correction below. Only the scenarios matching your condition will change.</p></div>${btn('Back to Learner view', 'switch-learner', 'weak')}`, 'role-banner contributor')) +
-  (changed.length ? panel(`<div class="eyebrow">Correction impact · v${old.version} → v${r.version}</div>
-    <div class="grid impact">
-      <div><small>Before (v${old.version})</small><h3>${E(actionLabel(evalRule(old, changed[0])))}</h3></div>
-      <div><small>Now (v${r.version})</small><h3>${E(actionLabel(evalRule(r, changed[0])))}</h3></div>
-    </div>
-    <p><strong>${changed.length} of ${all.length}</strong> scenarios changed. The other ${all.length - changed.length} kept their original rule.</p>
-    <div class="spacer"></div>
-    <div class="btn-row">${navBtn('Practise the updated cases', 'practice')}</div>`, 'soft') : '') +
-  transferCard(true) +
-  `<div class="grid">
-    ${panel(`<div class="stat warn">${affected.length}</div><h3>Review required</h3><p class="sub">Previously supported decisions whose answer changed under v${r.version}.</p>`)}
-    ${panel(`<div class="stat">${retained.length}</div><h3>Still supported</h3><p class="sub">Decisions that remain valid under their original version.</p>`)}
-  </div>` +
-  panel(`<div class="row"><h2>All ${all.length} scenarios</h2>${tag('v' + r.version)}</div>
-    <p class="sub">Green = unchanged · Amber = changed by the latest correction.</p>
-    <div class="map">${all.map(c => `<div class="cell ${old && evalRule(old, c) !== evalRule(r, c) ? 'changed' : ''}" title="${E(Object.entries(c).map(([k, v]) => `${k}: ${v}`).join(', '))}"><span>${E(Object.values(c).join(' · '))}</span></div>`).join('')}</div>
-    ${changed.length ? `<details class="fold"><summary>List the ${changed.length} changed scenario${changed.length === 1 ? '' : 's'}</summary>${changed.map(c => `<div class="rule-row"><div><strong>${E(Object.values(c).join(' · '))}</strong><p class="sub">${E(actionLabel(evalRule(old, c)))} → ${E(actionLabel(evalRule(r, c)))}</p></div>${tag('Changed', 'warn')}</div>`).join('')}</details>` : ''}`) +
-  (role === 'contributor' ? panel(`<div class="eyebrow">Contributor action</div>
-    <h2>Approve a condition exception</h2>
-    <p class="sub">${ex ? 'Try the pre-filled fictional exception, or pick your own conditions.' : 'Select the conditions that require a different action.'}</p>
-    <div class="spacer"></div>
-    <div class="grid">${Object.entries(state.axes).map(([k, vs], i) => `<label><span class="label">${E(k)}</span><select id="cond-${i}"><option value="">Any</option>${vs.map(v => `<option value="${E(v)}" ${ex?.when[k] === v ? 'selected' : ''}>${E(v)}</option>`).join('')}</select></label>`).join('')}</div>
-    <div class="spacer"></div>
-    <label class="label" for="correction-action">New authorized action</label>
-    <select id="correction-action">${Object.entries(state.actions).map(([k, v]) => `<option value="${k}" ${k === 'REVERSE' ? 'selected' : ''}>${E(v)}</option>`).join('')}</select>
-    <div class="spacer"></div>
-    <label class="label" for="note">Explain why the action changes</label>
-    <textarea id="note">${E(ex?.note || '')}</textarea>
-    <details class="fold"><summary>Record the correction instead (optional)</summary>${recordUI('note')}</details>
-    <div class="spacer"></div>
-    <label class="check"><input type="checkbox" id="approve">I approve this rule for this fictional practice and have checked its meaning.</label>
-    <div class="spacer"></div>
-    ${btn('Approve & see what changes', 'correct', 'wide')}`) : '') +
-  panel(`<h2>Decision history</h2>
-    <p class="sub">Distinguishes seeded demo history from your own attempts.</p>
-    <div class="spacer"></div>
-    ${[...state.attempts].reverse().map(a => `<div class="history-row">
-      <div>
-        <strong>${E(Object.values(a.context).join(' · '))}</strong>
-        ${a.clip ? `<audio controls src="/api/clip/${E(a.clip)}"></audio>` : ''}
-        <p class="sub">${E(actionLabel(a.response))} · v${a.version} · ${a.seed ? 'seeded demo history' : 'your session'}</p>
-      </div>
-      ${tag(statusLabel(a.status), a.status === 'SUPPORTED' ? '' : 'warn')}
-    </div>`).join('')}`) +
-  (role === 'contributor' ? panel(`<h3>Withdraw this contribution</h3>
-    <p class="sub">Blocks future practice and removes local recordings and active derived text. External snapshots are not guaranteed erased.</p>
-    <div class="spacer"></div>
-    ${btn('Withdraw source', 'revoke', 'danger')}`, 'danger') : '');
-}
-
-function handoff() {
-  const q = state.questions.find(x => x.status === 'PENDING');
-  const r = active();
-  const auditSummary = `${state.versions.length} rule version${state.versions.length === 1 ? '' : 's'} · ${state.receipts.length} worker receipt${state.receipts.length === 1 ? '' : 's'} · ${state.hypothesis_count} candidate patterns`;
-
-  return title('Teach & Agent', 'Teach the next person.', 'Explain the approved principle in your own words. Save it for yourself or request Contributor review — neither blocks your practice.') +
-  panel(`<h2>Your teach-back</h2>
-    <p class="sub">Imagine explaining this routine to someone who has never tried it.</p>
-    <div class="spacer"></div>
-    <label class="label" for="teach">Your explanation</label>
-    <textarea id="teach" placeholder="When… I would… because…"></textarea>
-    <details class="fold"><summary>Record your explanation (optional)</summary>${recordUI('teach')}</details>
-    <div class="spacer"></div>
-    <div class="btn-group">
-      ${btn('Save my practice', 'teachback')}
-      ${btn('Save & request review', 'teachback-review', 'secondary')}
-    </div>
-    <p class="footnote">Saving an explanation does not certify practical mastery.</p>`) +
-  panel(`<div class="row"><h2>Saved explanations</h2>${tag(role === 'contributor' ? 'Contributor review active' : 'Learner view', role === 'contributor' ? 'warn' : 'neutral')}</div>
-    ${state.teachbacks.length ? state.teachbacks.map(t => `<div class="history-row">
-      <div>
-        <p class="ink-text">${E(t.text)}</p>
-        ${t.clip ? `<audio controls src="/api/clip/${E(t.clip)}"></audio>` : ''}
-        <p class="sub">v${t.version} · ${E(statusLabel(t.status))}</p>
-        ${t.review_note ? `<p class="sub">Note: ${E(t.review_note)}</p>` : ''}
-      </div>
-      ${t.status === 'SELF_PRACTICE' && t.version === r.version ? `<button type="button" class="btn weak ask-review" data-id="${t.id}">Request review</button>` : ''}
-      ${t.status === 'AWAITING_CONTRIBUTOR'
-        ? (role === 'contributor'
-            ? `<div class="review-controls">
-                <label class="label">Contributor feedback (optional)<textarea id="review-${t.id}" maxlength="500"></textarea></label>
-                <div class="btn-row">
-                  <button type="button" class="btn review" data-id="${t.id}" data-decision="APPROVED">Approve</button>
-                  <button type="button" class="btn secondary review" data-id="${t.id}" data-decision="NEEDS_ADJUSTMENT">Needs adjustment</button>
-                </div>
-              </div>`
-            : `<button type="button" class="btn weak switch-to-contrib-inline">Switch to Contributor to review</button>`)
-        : ''}
-    </div>`).join('') : '<p class="sub">No explanation saved yet.</p>'}`) +
-  panel(`<div class="row"><h2>One useful follow-up question</h2>${tag('Agent queue')}</div>
-    <p class="sub">${state.questions_enabled ? 'The agent can propose one high-value question for the contributor to clarify an exception.' : 'Question exploration is paused until you request it.'}</p>
-    ${q ? `${context(q.context)}
-      <p class="ink-text"><strong>${E(state.domain.question)}</strong></p>
-      <p class="sub">Answering narrows candidate patterns without automatically activating any rule.</p>
-      <div class="spacer"></div>
-      ${role === 'contributor'
-        ? `<label class="check"><input type="checkbox" id="qapprove">I confirm my answer as the demo Contributor.</label>
-           <div class="spacer"></div>
-           <div class="btn-row">${['YES', 'NO', 'UNKNOWN'].map(v => `<button type="button" class="btn weak qanswer" data-q="${q.id}" data-answer="${v}">${v}</button>`).join('')}</div>`
-        : `<button type="button" class="btn weak switch-to-contrib-inline">Switch to Contributor to answer</button>`}`
-    : `<div class="spacer"></div>
-       ${state.questions_enabled ? btn('Prepare question now (manual)', 'manual', 'secondary') : btn('Enable follow-up questions', 'request-question', 'secondary')}
-       <p class="footnote">Manual preparation is recorded separately from scheduled Fly worker runs.</p>`}`) +
-  `<details class="fold">
-    <summary>Audit &amp; technical details (${E(auditSummary)})</summary>
-    <div class="spacer"></div>
-    ${q ? `<p class="sub"><strong>Active question policy:</strong> ${E(q.policy.replaceAll('_', ' '))} · Information gain ${q.gain} bits · synthetic effort ${q.cost} units · ${q.candidates} candidate patterns (synthetic weights, not measured minutes).</p><div class="spacer"></div>` : `<p class="sub"><strong>Candidate patterns remaining:</strong> ${state.hypothesis_count} (synthetic effort weights, not measured minutes).</p><div class="spacer"></div>`}
-    <h3>Execution evidence</h3>
-    ${state.receipts.length ? [...state.receipts].reverse().map(x => `<div class="history-row"><div><strong>${E(x.source === 'cron_exec' ? 'Scheduled worker execution' : 'Manual UI execution')} · ${E(x.kind === 'practice_prepared' ? 'Practice prepared' : 'Question queued')}</strong><p class="sub">${E(fmt(x.at))} · v${x.version}</p></div>${tag(x.source, 'neutral')}</div>`).join('') : '<p class="sub">No background or manual job receipt yet for this session.</p>'}
-    <div class="spacer"></div>
-    <h3>Source versions &amp; integrity hashes</h3>
-    ${[...state.versions].reverse().map(x => `<div class="rule-row"><div><strong>Version ${x.version}</strong><p class="sub">${E(x.source.text)}</p><p class="mono">SHA-256 ${E(x.hash.slice(0, 16))}…</p></div>${tag(x === r ? 'Current' : 'Historical', 'neutral')}</div>`).join('')}
-    <div class="spacer"></div>
-    <div class="btn-row">
-      ${btn('Refresh evidence', 'reload', 'weak')}
-      ${btn('Export session JSON', 'export', 'weak')}
-    </div>
-  </details>`;
-}
-
-function create() {
-  return title('Create a practice', 'Start with what you know.', 'Reopen the fictional welcome example or author your own safe, fictional routine. No real family data.') +
-  panel(`<div class="row">
-    <div>
-      <h2>Welcome someone into our home</h2>
-      <p class="sub">The default fictional routine with a prepared v1 → v2 exception.</p>
-    </div>
-    ${btn('Open example', 'welcome')}
-  </div>
-  <p class="footnote">Opens a separate sandbox session.</p>`) +
-  panel(`<h2>Author a new practice</h2>
-    <p class="sub">Four two-value conditions create 16 testable situations. You control the initial rule and every correction.</p>
-    <div class="spacer"></div>
-    <label class="label" for="skill-title">Practice title</label>
-    <input id="skill-title" type="text" maxlength="100" placeholder="A safe, fictional household routine">
-    <div class="spacer"></div>
-    <h3>Conditions</h3>
-    <p class="sub">Condition 1 sets the two initial actions; the others can become exceptions later.</p>
-    ${[0, 1, 2, 3].map(i => `<div class="author-row">
-      <label><span class="label">Condition ${i + 1}</span><input type="text" maxlength="40" id="axis-${i}" placeholder="${['Preference', 'Time', 'Setting', 'Material'][i]}"></label>
-      <label><span class="label">Value A</span><input type="text" maxlength="40" id="a-${i}"></label>
-      <label><span class="label">Value B</span><input type="text" maxlength="40" id="b-${i}"></label>
-    </div>`).join('')}
-    <div class="spacer"></div>
-    <h3>Actions</h3>
-    ${['When condition 1 is A', 'When condition 1 is B', 'Alternative action for a later correction'].map((l, i) => `<label class="label" for="act-${i}">${l}</label><input type="text" maxlength="150" id="act-${i}"><div class="spacer"></div>`).join('')}
-    <label class="label" for="new-source">Your instruction in your own words</label>
-    <textarea id="new-source" maxlength="1000" placeholder="Explain the two initial actions and why they matter."></textarea>
-    <details class="fold"><summary>Record your instruction (optional)</summary>${recordUI('new-source')}</details>
-    <div class="spacer"></div>
-    <label class="check"><input type="checkbox" id="new-approve">I authorize these two initial rules for this fictional practice. The alternate action stays unused until approved.</label>
-    <div class="spacer"></div>
-    ${btn('Create & start practice', 'create-skill', 'wide')}
-    <p class="footnote">Starts a clean sandbox session with no seeded attempts.</p>`);
-}
-
-function recordUI(target) {
-  return `<div class="record">
-    <label class="check"><input type="checkbox" id="voice-consent">I consent to send a fictional, non-personal English sample to Deepgram and retain it locally in this sandbox.</label>
-    <div class="spacer"></div>
-    <div class="row">
-      ${btn('Record voice', 'record', 'weak')}
-      <span class="sub" id="record-status">Up to 20 seconds · text fallback available</span>
-    </div>
-    <div id="record-preview"></div>
-    <input type="hidden" id="voice-target" value="${target}">
-  </div>`;
-}
-
-async function wav(blob) {
+/* ---------- microphone → Deepgram via the Sprite gateway (fixture text only) ---------- */
+async function toWav(blob) {
   const ctx = new AudioContext();
   try {
     const data = await ctx.decodeAudioData(await blob.arrayBuffer());
@@ -534,254 +107,328 @@ async function wav(blob) {
     const rate = 16000, n = Math.floor(data.duration * rate), out = new ArrayBuffer(44 + 2 * n), d = new DataView(out);
     const str = (p, s) => [...s].forEach((c, i) => d.setUint8(p + i, c.charCodeAt(0)));
     str(0, 'RIFF'); d.setUint32(4, 36 + 2 * n, true); str(8, 'WAVE'); str(12, 'fmt ');
-    d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
-    d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true);
-    d.setUint16(34, 16, true); str(36, 'data'); d.setUint32(40, 2 * n, true);
+    d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, rate, true);
+    d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); str(36, 'data'); d.setUint32(40, 2 * n, true);
     const ch = data.getChannelData(0);
     for (let i = 0; i < n; i++) d.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, ch[Math.min(ch.length - 1, Math.floor(i * data.sampleRate / rate))])) * 32767, true);
     return out;
-  } finally {
-    await ctx.close();
-  }
+  } finally { await ctx.close(); }
 }
-
-async function record() {
+async function record(targetId, btn) {
   if (recorder?.state === 'recording') { recorder.stop(); return; }
-  if (!$('#voice-consent')?.checked) { toast('Confirm fixture-only consent first.'); return; }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('Microphone not available; use the text field.'); return; }
-  const target = $('#voice-target').value;
+  const st = btn.parentElement.querySelector('.mic-status');
+  if (!btn.parentElement.querySelector('.mic-consent').checked) { toast('Tick the consent box first: the clip goes to Deepgram.'); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('No microphone here — type it instead.'); return; }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    activeStream = stream;
-    const chunks = [];
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }), chunks = [];
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = e => chunks.push(e.data);
     recorder.onstop = async () => {
-      clearTimeout(recordTimer);
-      stream.getTracks().forEach(t => t.stop());
-      activeStream = null;
-      if (!$('#voice-target') || $('#voice-target').value !== target) return;
-      $('#record').disabled = true;
-      $('#record-status').textContent = 'Transcribing through the gateway…';
+      clearTimeout(recTimer); stream.getTracks().forEach(t => t.stop()); btn.textContent = '🎙 Say it'; st.textContent = 'Transcribing…';
       try {
-        const bytes = await wav(new Blob(chunks, { type: recorder.mimeType }));
-        const r = await fetch('/api/audio', {
-          method: 'POST',
-          headers: { 'Content-Type': 'audio/wav', 'X-HT-CSRF': csrf, 'X-HT-Consent': 'fixture-only' },
-          body: bytes
-        });
-        const x = await r.json();
-        if (!r.ok) throw Error(x.error || 'Voice transcription failed');
-        if (!$('#' + target)) return;
-        audioId = x.id;
-        $('#' + target).value = x.transcript;
-        $('#record-status').textContent = `Deepgram transcript · ${Math.round(x.confidence * 100)}% model confidence · review before saving`;
-        $('#record-preview').innerHTML = `<audio controls src="/api/clip/${E(x.id)}"></audio>`;
-      } catch (e) {
-        toast(e.message);
-        if ($('#record-status')) $('#record-status').textContent = 'Voice unavailable — use text.';
-      } finally {
-        if ($('#record')) { $('#record').disabled = false; $('#record').textContent = 'Record again'; }
-      }
+        const bytes = await toWav(new Blob(chunks, { type: recorder.mimeType }));
+        const r = await fetch('/api/audio', { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-HT-CSRF': csrf, 'X-HT-Consent': 'fixture-only' }, body: bytes });
+        const x = await r.json(); if (!r.ok) throw Error(x.error || 'Voice failed');
+        audioId = x.id; const t = $('#' + targetId); if (t) { t.value = x.transcript; t.dispatchEvent(new Event('input', { bubbles: true })); }
+        st.textContent = `Heard by Deepgram (${Math.round(x.confidence * 100)}% confident). Check the words before you save.`;
+      } catch (e) { st.textContent = 'Voice unavailable here — please type it.'; toast(e.message); }
     };
-    recorder.start();
-    $('#record').textContent = 'Stop recording';
-    $('#record-status').textContent = 'Recording…';
-    recordTimer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 20000);
-  } catch (_) {
-    toast('Microphone access unavailable. Use text.');
-  }
+    recorder.start(); btn.textContent = '■ Stop'; st.textContent = 'Listening… (20 s max)';
+    recTimer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 20000);
+  } catch (_) { toast('Microphone blocked — type it instead.'); }
+}
+const micUI = target => TOKEN ? '' : `<div class="mic"><button type="button" class="btn ghost" data-mic="${target}">🎙 Say it</button>
+  <label class="consent"><input type="checkbox" class="mic-consent"> Send this clip to Deepgram (fictional content only)</label><span class="mic-status" role="status"></span></div>`;
+
+/* ---------- pictures ---------- */
+function potSVG(c, cls = '') {
+  const thin = c.pot === 'thin', high = c.flame === 'high', large = c.batch === 'large', old = c.rice === 'old';
+  const w = large ? 86 : 60, x = 60 - w / 2, wall = thin ? 2.5 : 8, top = 40, h = 40;
+  const fl = (high ? [-22, 0, 22] : [0]).map(dx => { const cx = 60 + dx, fh = high ? 26 : 11;
+    return `<path d="M${cx - 6} 99 Q${cx - 7} ${99 - fh * .55} ${cx} ${99 - fh} Q${cx + 7} ${99 - fh * .55} ${cx + 6} 99Z" fill="${high ? '#e8672b' : '#e8a33d'}"/>`; }).join('');
+  const rice = old ? '#ecd59a' : '#fffaf0';
+  return `<svg class="pot ${cls}" viewBox="0 0 120 104" role="img" aria-label="${E(facts(c).join('. '))}">
+    ${fl}<rect x="${x}" y="${top}" width="${w}" height="${h}" rx="10" fill="#3a2a20"/>
+    <rect x="${x + wall}" y="${top + wall}" width="${w - 2 * wall}" height="${h - 2 * wall}" rx="${thin ? 8 : 4}" fill="${rice}"/>
+    <rect x="${x - 7}" y="${top + 8}" width="8" height="5" rx="2" fill="#3a2a20"/><rect x="${x + w - 1}" y="${top + 8}" width="8" height="5" rx="2" fill="#3a2a20"/>
+    <path d="M44 30c-3-4 3-6 0-11M60 30c-3-4 3-6 0-11M76 30c-3-4 3-6 0-11" fill="none" stroke="#b9a78c" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+}
+const genericIcon = () => `<svg class="pot" viewBox="0 0 120 104" aria-hidden="true"><path d="M20 50h80a40 40 0 0 1-80 0z" fill="#3a2a20"/><path d="M44 34c-3-4 3-6 0-11M60 34c-3-4 3-6 0-11M76 34c-3-4 3-6 0-11" fill="none" stroke="#b9a78c" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+const picture = (c, cls) => isRice() ? potSVG(c, cls) : genericIcon();
+
+/* ---------- pieces ---------- */
+const PURPOSE = { NEW_CASE: 'A new pot', CORRECTION_TRANSFER: 'A kitchen the new page touches', CONTRAST_CONTROL: 'A neighbour the new page leaves alone', TARGETED_PRACTICE: 'Let’s retry that kind of pot', RECHECK: 'One more look', REHEARSAL: 'Rehearsal (you’ve seen all of these)' };
+const SRC = { cron_exec: 'the scheduled worker', manual_ui: 'a manual run (“Run now”)' };
+
+function provenance(r) {
+  const k = r.source.kind;
+  if (k === 'fictional fixture') return 'Fictional fixture written for this demo';
+  if (k === 'sandbox contributor-approved instruction') return 'Approved by the person who started this practice';
+  return `Approved by ${VIA[r.source.approved_via] || 'the contributor'} · ${fmt(r.at)}`;
+}
+function notePage(r, i, latest) {
+  return `<article class="page ${latest ? 'latest' : ''}"><div class="page-head"><span class="pg">Page ${r.version}${latest && r.version > 1 ? ' · new' : ''}</span><span class="prov">${E(provenance(r))}</span></div>
+    <p class="hand">${E(r.source.text)}</p></article>`;
+}
+function notebookCard() {
+  const v = state.versions, r = active(), pages = v.length > 3 ? v.slice(-3) : v;
+  const which = r.version === 1 ? 'v1' : null;
+  const txt = state.versions.filter(x => !x.revoked).map(x => x.source.text).join(' ');
+  return `<section class="card notebook" aria-label="Nana’s notebook">
+    <div class="row"><h2 class="kick">${E(persona())}’s notebook</h2>
+    <div class="voice"><button type="button" class="btn small" data-hear="${which || 'all'}" data-text="${E(txt)}">▶ Hear ${E(persona())}</button><span class="voice-status" role="status"></span></div></div>
+    ${v.length > pages.length ? `<p class="muted">${v.length - pages.length} earlier page${v.length - pages.length > 1 ? 's' : ''} in the <button type="button" class="link" data-go="book">Notebook</button>.</p>` : ''}
+    ${pages.map(p => notePage(p, 0, p === r)).join('')}</section>`;
+}
+function map() {
+  const axes = Object.keys(state.axes), [a, b, c, d] = axes.map(k => state.axes[k]);
+  const att = {}, seed = {};
+  state.attempts.forEach(x => { (x.seed ? seed : att)[key(x.context)] = x; });
+  const cur = active();
+  const cell = ctx => {
+    const k = key(ctx), x = att[k], s = seed[k]; let cls = 'empty', sym = '';
+    if (x) { const ok = x.status === 'SUPPORTED' && x.response === evalRule(cur, ctx); cls = ok ? 'right' : 'look'; sym = ok ? '✓' : '!'; }
+    else if (s) { cls = s.status === 'SUPPORTED' ? 'sample-ok' : 'look sample'; sym = s.status === 'SUPPORTED' ? '·' : '!'; }
+    if (pending() && key(pending().context) === k) cls += ' now';
+    return `<button type="button" class="cell ${cls} ${changed(ctx) ? 'moved' : ''} ${mapSel === k ? 'sel' : ''}" data-cell="${k}" aria-label="${E(short(ctx))}${changed(ctx) ? ', changed by the latest page' : ''}">${picture(ctx, 'mini')}<i>${sym}</i></button>`;
+  };
+  const colHead = [];
+  c.forEach(cv => b.forEach(bv => colHead.push(`${cv} · ${bv}`)));
+  let rows = '';
+  a.forEach(av => b.length && state.axes[axes[1]].forEach(pv => {
+    rows += `<div class="rh">${E(av)} · ${E(pv)}</div>` + c.flatMap(cv => d.map(dv => cell({ [axes[0]]: av, [axes[1]]: pv, [axes[2]]: cv, [axes[3]]: dv }))).join('');
+  }));
+  const colH = c.flatMap(cv => d.map(dv => `<div class="ch">${E(cv)}<br>${E(dv)}</div>`)).join('');
+  const n = cells().filter(changed).length;
+  const sel = mapSel ? cells().find(x => key(x) === mapSel) : null;
+  const detail = sel ? (() => { const x = att[mapSel], s = seed[mapSel]; const ans = evalRule(cur, sel);
+    return `<div class="detail"><strong>${E(facts(sel).join('. '))}.</strong><br>Notebook says: <b>${E(label(ans))}</b>${changed(sel) ? ` <span class="tag moved">was “${E(label(evalRule(prev(), sel)))}” before page ${cur.version}</span>` : ''}
+    <br><span class="muted">${x ? `You answered “${E(label(x.response))}” — ${x.status === 'SUPPORTED' && x.response === ans ? 'matches' : 'needs another look'}.` : s ? `Sample history: “${E(label(s.response))}” (${s.status === 'SUPPORTED' ? 'still stands' : 'needs another look'}).` : 'Not cooked yet.'}</span></div>`; })() : '';
+  return `<section class="card mapcard" aria-label="The sixteen kitchens"><div class="row"><h2>Sixteen kitchens</h2><span class="muted">${n ? `${n} changed by page ${cur.version}` : 'tap one'}</span></div>
+    <div class="map"><div></div>${colH}${rows}</div>
+    <p class="legend"><span class="cell-key right"></span>right <span class="cell-key look"></span>look again <span class="cell-key sample-ok"></span>sample history <span class="cell-key moved"></span>changed by latest page</p>${detail}</section>`;
 }
 
+/* ---------- Cook ---------- */
+function awayCard() {
+  if (!away) return '';
+  const t = { practice_prepared: 'prepared your next pot', question_queued: 'picked one question for Nana', correction: 'approved a new page', question_answered: 'answered the agent’s question', teachback_review: 'reviewed your explanation' };
+  return `<section class="card away"><div class="row"><h2>Welcome back</h2><button type="button" class="link" data-act="dismiss-away">dismiss</button></div>
+    <p class="muted">Since ${E(fmt(away.since))}, recorded in the log:</p><ul>${away.items.map(i => `<li>${E(SRC[i.source] || VIA[i.source] || i.source)} ${E(t[i.kind] || i.kind)} <small>${E(fmt(i.at))}</small></li>`).join('')}</ul></section>`;
+}
+function offer() { return state.domain.exception && active().version === 1 && state.attempts.some(a => !a.seed); }
+function changedBanner() {
+  const v = active().version;
+  if (v < 2 || state.attempts.some(a => !a.seed && a.version === v)) return '';
+  const n = cells().filter(changed).length, total = cells().length;
+  const old = state.attempts.filter(a => a.status === 'REVIEW_REQUIRED').length, ok = state.attempts.filter(a => a.status === 'SUPPORTED').length;
+  return `<section class="card reveal"><div class="flip">Page ${v}</div>
+    <h2><span class="big">${n}</span> of ${total} kitchens now cook differently.</h2>
+    <p>${E(persona())} turned the page. Everything else stays exactly as it was — including ${ok} of your earlier cooks that still stand. <b>${old}</b> earlier cook${old === 1 ? '' : 's'} need${old === 1 ? 's' : ''} another look, because ${old === 1 ? 'its' : 'their'} answer changed.</p>
+    <p class="muted">Next: two pots you haven’t cooked — one the new page touches, one right beside it that it leaves alone.</p></section>`;
+}
+function caseCard() {
+  if (last) {
+    const a = last.attempt, ok = a.status === 'SUPPORTED';
+    return `<section class="card feedback ${ok ? 'ok' : 'no'}"><div class="badge">${ok ? '✓ That’s how Nana would do it' : 'Not quite — the notebook says something else'}</div>
+      ${picture(a.context, 'small')}<p><b>${E(label(a.expected))}.</b><br><span class="muted">${E(facts(a.context).join('. '))}. From page ${a.version} — ${E(provenance(state.versions[a.version - 1] || active()))}.</span></p>
+      ${offer() ? `<div class="teaser"><span class="bell">📞</span><div><b>${E(persona())} left a voice note</b> about pots like this one.<br><span class="muted">The notebook only changes when she approves it.</span></div><button type="button" class="btn" data-act="open-desk">Listen to her</button></div>` : ''}
+      <div class="btn-row"><button type="button" class="btn ${offer() ? 'ghost' : ''}" data-act="next">Next pot →</button></div></section>`;
+  }
+  const m = pending();
+  if (!m) return `<section class="card"><h2>No pot waiting</h2><p class="muted">The agent prepares the next one for you — or take one now.</p><button type="button" class="btn" data-act="next">Get a pot</button></section>`;
+  return `<section class="card case"><div class="kick">${E(PURPOSE[m.purpose] || 'A new pot')}${m.bridge ? ' <span class="tag moved">touched by page ' + active().version + '</span>' : ''}</div>
+    <div class="case-body">${picture(m.context)}<div><h2>Your turn at the stove.</h2><ul class="facts">${facts(m.context).map(f => `<li>${E(f)}</li>`).join('')}</ul></div></div>
+    <p class="ask">What would ${E(persona())} do?</p>
+    <div class="choices">${['FOLD', 'SCORE', 'REVERSE'].map(a => `<button type="button" class="choice" data-answer="${a}">${E(state.actions[a])}</button>`).join('')}
+    <button type="button" class="choice unsure" data-answer="ASK">I’m not sure — I’d ask ${E(persona())}</button></div></section>`;
+}
+function twoPots() {
+  const t = state.transfer; if (!t) return '';
+  const nm = { SUPPORTED: 'right', NEEDS_PRACTICE: 'try again', NOT_TRIED: 'not yet' };
+  const done = t.supported === t.cases.length;
+  return `<section class="card twopots"><div class="row"><h2>Two pots, one page</h2><span class="tag ${done ? 'ok' : ''}">${t.supported}/2</span></div>
+    <div class="pair">${t.cases.map(c => `<div class="slot ${c.status === 'SUPPORTED' ? 'right' : ''}">${picture(c.context, 'small')}<b>${c.role === 'CHANGED' ? 'The page touches this' : 'The page leaves this alone'}</b><span>${nm[c.status]}</span></div>`).join('')}</div>
+    <p class="muted">${done ? 'You carried both the new exception and the old habit. This measures agreement with the approved notebook, not real cooking skill.' : 'The only difference between them is what the new page is about.'}</p></section>`;
+}
+function agentCard() {
+  const q = state.questions.find(x => x.status === 'PENDING');
+  const rec = [...state.receipts].reverse()[0];
+  const m = pending();
+  return `<section class="card agent"><div class="row"><h2>The agent, meanwhile</h2></div>
+    <ul class="lines"><li><span class="dot ${m ? 'on' : ''}"></span>${m ? 'Your next pot is ready.' : 'No pot prepared yet.'}</li>
+    <li><span class="dot ${q ? 'on' : ''}"></span>${q ? `Asked ${E(persona())} one question. <button type="button" class="link" data-act="open-desk">See it</button>` : state.questions_enabled ? `Has nothing to ask ${E(persona())} right now — at most one question a day.` : 'Not asking questions.'}</li>
+    <li class="muted"><span class="dot"></span>${rec ? `Last run: ${E(fmt(rec.at))}, by ${E(SRC[rec.source] || rec.source)}.` : 'No run yet on this device — scheduled runs only happen on a Sprite.'}</li></ul>
+    <div class="btn-row"><button type="button" class="btn small ghost" data-act="tick">Run now (manual)</button><button type="button" class="link" data-go="book">Agent log</button></div>
+    <p class="fine">On Fly, a scheduled job prepares pots and picks questions while the Sprite sleeps. “Run now” does the same by hand and is logged as manual, never as scheduled.</p></section>`;
+}
+function passOn() {
+  if (!state.attempts.some(a => !a.seed)) return '';
+  const tb = [...state.teachbacks].reverse().slice(0, 3);
+  const st = { SELF_PRACTICE: 'kept for you', AWAITING_CONTRIBUTOR: `waiting for ${persona()}`, APPROVED: 'approved', NEEDS_ADJUSTMENT: 'needs work', REVIEW_REQUIRED: 'page changed — explain again' };
+  return `<section class="card"><h2>Pass it on</h2><p class="muted">Explain ${E(persona())}’s idea to a cousin in a sentence or two. Words, not a quiz.</p>
+    <textarea id="teach" maxlength="1000" rows="3" placeholder="${isRice() ? 'Old rice is thirsty, but in a thin pot on a high flame…' : 'In my own words…'}"></textarea>${micUI('teach')}
+    <div class="btn-row"><button type="button" class="btn ghost" data-act="teach" data-review="0">Keep for myself</button><button type="button" class="btn" data-act="teach" data-review="1">Ask ${E(persona())} to check</button></div>
+    ${tb.length ? `<ul class="lines">${tb.map(t => `<li><span class="dot ${t.status === 'APPROVED' ? 'on' : ''}"></span>“${E(t.text.slice(0, 90))}${t.text.length > 90 ? '…' : ''}” — <i>${E(st[t.status] || t.status)}</i>${t.review_note ? ` · ${E(t.review_note)}` : ''}</li>`).join('')}</ul>` : ''}</section>`;
+}
+function probeCard() {
+  const axes = Object.keys(state.axes), done = axes.every(k => probe[k]);
+  return `<section class="card probe"><h2>Try to break it</h2><p class="muted">Describe a kitchen ${E(persona())} may never have mentioned. If it isn’t in the notebook, the agent says so instead of guessing.</p>
+    ${axes.map(k => `<div class="prow"><span>${E(k)}</span>${state.axes[k].concat(['something else']).map(v => `<button type="button" class="chip ${probe[k] === v ? 'on' : ''}" data-probe="${E(k)}" data-v="${E(v)}">${E(v)}</button>`).join('')}</div>`).join('')}
+    ${probeOut ? `<div class="probe-out ${probeOut.ask ? 'ask' : ''}"><b>${probeOut.ask ? `${E(persona())} never said. I won’t guess.` : E(label(probeOut.answer))}</b><br><span class="muted">${probeOut.ask ? 'The notebook only answers situations it fully covers.' : `From ${E(persona())}’s notebook, page ${active().version}.`}</span>
+    ${probeOut.ask ? `<div class="btn-row"><button type="button" class="btn small" data-act="gap">Leave this for ${E(persona())}</button></div>` : ''}</div>` : done ? '' : '<p class="fine">Choose one for each row.</p>'}</section>`;
+}
+function cook() {
+  const intro = active().version === 1 && !state.attempts.some(a => !a.seed) && !last;
+  return `${awayCard()}${intro ? `<section class="hero"><p class="eyebrow">A fictional recipe, a real problem</p>
+    <h1>${E(persona())} won’t always be there to ask.</h1>
+    <p class="lede">Every family recipe hides an “it depends” that lives in one person’s head. Cook hers — and watch the notebook learn what she’d say.</p></section>` : `<div class="crumb">${E(state.domain.title)} · page ${active().version}</div>`}
+    ${changedBanner()}${caseCard()}${twoPots()}${notebookCard()}${map()}${agentCard()}${passOn()}${probeCard()}`;
+}
+
+/* ---------- Notebook ---------- */
+function bookView() {
+  const v = state.versions, cur = active(), pv = prev(), ch = pv ? cells().filter(changed) : [];
+  const log = [];
+  state.receipts.forEach(r => log.push({ at: r.at, t: r.kind === 'practice_prepared' ? 'Prepared a pot' : 'Picked one question for Nana', by: SRC[r.source] || r.source, real: r.source === 'cron_exec' }));
+  state.events.forEach(e => { const by = VIA[e.via] || ''; const t = { correction: `Page ${e.version} approved (${e.changed} kitchens changed)`, question_answered: 'Question answered', teachback_review: 'Explanation reviewed', gap_flagged: 'A learner asked something the notebook doesn’t cover', attempt: null, question_queued: null, practice_prepared: null }[e.kind]; if (t) log.push({ at: e.at, t, by }); });
+  log.sort((a, b) => b.at - a.at);
+  const hist = state.attempts.slice().reverse();
+  return `<section class="hero small"><p class="eyebrow">What ${E(persona())} has approved</p><h1>The notebook</h1></section>
+   <section class="card">${v.map(r => `<div class="pagewrap">${notePage(r, 0, r === cur)}${r.source.media ? `<audio controls src="/api/clip/${E(r.source.media)}"></audio>` : ''}</div>`).join('')}</section>
+   ${pv ? `<section class="card"><h2>What page ${cur.version} changed</h2><p class="muted">${ch.length} of ${cells().length} kitchens. The other ${cells().length - ch.length} keep their earlier answer and evidence.</p>
+     <table class="diff"><thead><tr><th>Kitchen</th><th>Before</th><th>Now</th></tr></thead><tbody>${ch.map(c => `<tr><td>${E(short(c))}</td><td>${E(label(evalRule(pv, c)))}</td><td><b>${E(label(evalRule(cur, c)))}</b></td></tr>`).join('')}</tbody></table></section>` : ''}
+   <section class="card"><h2>Your cooks</h2>${hist.length ? `<ul class="hist">${hist.map(a => `<li><span class="dot ${a.status === 'SUPPORTED' ? 'on' : 'amber'}"></span><div><b>${E(short(a.context))}</b> <span class="muted">${a.seed ? '· sample history' : ''} · page ${a.version}</span><br>${E(label(a.response))} — ${a.status === 'SUPPORTED' ? 'still stands' : 'needs another look'}</div></li>`).join('')}</ul>` : '<p class="muted">Nothing cooked yet.</p>'}</section>
+   <section class="card"><h2>Agent log</h2><p class="muted">Only real entries, with who or what did them.</p>${log.length ? `<ul class="lines">${log.slice(0, 14).map(l => `<li><span class="dot ${l.real ? 'on' : ''}"></span>${E(l.t)} <small>${E(l.by)} · ${E(fmt(l.at))}</small></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'}</section>
+   <section class="card cardprint" id="recipe-card"><h2>${E(persona())}’s card</h2><p class="hand">${E(v.map(r => r.source.text).join(' '))}</p>
+     <p class="muted">Version ${cur.version} · ${v.length} page${v.length > 1 ? 's' : ''} · ${E(provenance(cur))}</p><button type="button" class="btn small ghost noprint" data-act="print">Print this card</button></section>
+   <details class="card tech"><summary>Technical details</summary>
+     <p class="fine">Current rule hash (SHA-256): <code>${E(cur.hash)}</code>. Every page is a hashed, versioned rule table; evidence keeps the version it was made under. Question policy: ${E(state.questions.length ? state.questions[state.questions.length - 1].policy : 'not run yet')} — “effort” is a synthetic cost per situation, not measured minutes.</p>
+     <button type="button" class="btn small ghost" data-act="export">Download session JSON</button></details>`;
+}
+
+/* ---------- Nana's desk ---------- */
+function deskCount() {
+  if (!state) return 0;
+  return state.questions.filter(q => q.status === 'PENDING').length + state.teachbacks.filter(t => t.status === 'AWAITING_CONTRIBUTOR').length + (state.gaps || []).length + (offer() ? 1 : 0);
+}
+function deskHTML() {
+  const ex = state.domain.exception, cur = active(), q = state.questions.find(x => x.status === 'PENDING');
+  const fix = ex && cur.version === 1;
+  const init = fix ? ex.when : {}, ans0 = fix ? ex.answer : 'REVERSE', note0 = voiceNote || (fix ? ex.note : '');
+  const axes = Object.keys(state.axes);
+  const tbs = state.teachbacks.filter(t => t.status === 'AWAITING_CONTRIBUTOR');
+  return `${TOKEN ? `<p class="lede">You’re the one whose knowledge this is. Nothing in the notebook changes unless you approve it here.</p>` : `<div class="demo-banner"><b>You’re stepping in as ${E(persona())}</b> (a fictional role — one judge plays both). In real use ${E(persona())} does this on her own phone, whenever she wants: <button type="button" class="link" data-act="desk-link">get her private link</button>.<div id="link-out" class="link-out" hidden></div></div>`}
+   <section class="deskcard"><h3>${fix ? `${E(persona())}’s voice note` : 'Add an exception'}</h3>
+   ${fix ? `<div class="voice"><button type="button" class="btn small" data-hear="note" data-text="${E(ex.note)}">▶ Hear the note</button><span class="voice-status" role="status"></span></div><p class="fine">A prepared, fictional note — read by a synthetic voice.</p>` : ''}
+   <label class="lbl" for="c-note">What ${E(persona())} says</label><textarea id="c-note" maxlength="1000" rows="3">${E(note0)}</textarea>${micUI('c-note')}
+   <div class="lbl">What it means for the notebook</div>
+   <div class="when"><span>When</span>${axes.map((k, i) => `<select id="c-ax-${i}" aria-label="${E(k)}"><option value="">any ${E(k)}</option>${state.axes[k].map(v => `<option value="${E(v)}" ${init[k] === v ? 'selected' : ''}>${E(v)}</option>`).join('')}</select>`).join('')}
+   <span>→</span><select id="c-ans" aria-label="Then do">${['FOLD', 'SCORE', 'REVERSE'].map(a => `<option value="${a}" ${a === ans0 ? 'selected' : ''}>${E(state.actions[a])}</option>`).join('')}</select></div>
+   <p id="c-preview" class="preview" role="status"></p>
+   <p class="fine">You choose the meaning; no AI guesses a rule from the words.</p>
+   <button type="button" class="btn big" id="c-approve" data-act="approve">Approve — turn the page</button></section>
+   ${q ? `<section class="deskcard"><h3>The agent has one question</h3><p class="ask2">${E(state.domain.question)}</p><p class="kitchen">${facts(q.context).map(f => `<span>${E(f)}</span>`).join('')}</p>
+     <p class="fine">Why this one: ${q.candidates} different exceptions are still possible, and this answer rules out the most for the least effort. Your answer never activates a rule by itself.</p>
+     <div class="btn-row"><button type="button" class="btn small" data-q="${q.id}" data-a="YES">Yes — different</button><button type="button" class="btn small ghost" data-q="${q.id}" data-a="NO">No — the usual</button><button type="button" class="btn small ghost" data-q="${q.id}" data-a="UNKNOWN">Not sure</button></div></section>` : ''}
+   ${tbs.length ? `<section class="deskcard"><h3>Explanations to check</h3>${tbs.map(t => `<div class="tb"><p class="hand">“${E(t.text)}”</p><input id="rn-${t.id}" maxlength="200" placeholder="A kind word (optional)"><div class="btn-row"><button type="button" class="btn small" data-rv="${t.id}" data-d="APPROVED">That’s it</button><button type="button" class="btn small ghost" data-rv="${t.id}" data-d="NEEDS_ADJUSTMENT">Not quite</button></div></div>`).join('')}</section>` : ''}
+   ${(state.gaps || []).length ? `<section class="deskcard"><h3>Kitchens the notebook doesn’t cover</h3><ul class="lines">${state.gaps.map(g => `<li><span class="dot amber"></span>${E(Object.entries(g.context).map(([k, v]) => v === 'other' ? `${k}: ?` : v).join(' · '))}</li>`).join('')}</ul><p class="fine">The agent left these unanswered rather than guess. Add an exception above if you want to cover them.</p></section>` : ''}
+   <section class="deskcard danger"><h3>Take it back</h3><p class="fine">Withdraw this recipe: practice stops and recordings are deleted. Copies made elsewhere can’t be recalled.</p><button type="button" class="btn small ghost" data-act="withdraw">Withdraw ${E(persona())}’s recipe</button></section>`;
+}
+function previewCorrection() {
+  const p = $('#c-preview'); if (!p) return;
+  const cond = {}; Object.keys(state.axes).forEach((k, i) => { const v = $('#c-ax-' + i)?.value; if (v) cond[k] = v; });
+  const ans = $('#c-ans').value, n = Object.keys(cond).length ? cells().filter(c => Object.entries(cond).every(([k, v]) => c[k] === v) && evalRule(active(), c) !== ans).length : 0;
+  p.textContent = Object.keys(cond).length ? (n ? `This would change ${n} of ${cells().length} kitchens. The rest stay as they are.` : 'That wouldn’t change any answer.') : 'Pick at least one condition.';
+  const b = $('#c-approve'); if (b) b.disabled = !n || !$('#c-note').value.trim();
+}
+
+/* ---------- sheets ---------- */
+function openSheet(kind) {
+  sheet = kind; const el = $('#sheet');
+  if (kind === 'desk') el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">${E(persona())}’s desk</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">${deskHTML()}</div>`;
+  else el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">More</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">${moreHTML()}</div>`;
+  el.hidden = false; $('#sheet-back').hidden = false; document.body.classList.add('locked'); el.querySelector('.x').focus(); previewCorrection();
+}
+function closeSheet() { sheet = null; $('#sheet').hidden = true; $('#sheet-back').hidden = true; document.body.classList.remove('locked'); stopAudio(); }
+function moreHTML() {
+  return `<section class="deskcard"><h3>What’s real in this demo</h3><ul class="plain">
+   <li><b>Fictional:</b> ${E(persona())}, her recipe, the two sample cooks in your history, and the prepared voice note. Nobody’s family is represented.</li>
+   <li><b>Real code:</b> the versioned notebook, Nana’s approval, selective invalidation, abstention, the agent’s queue and question choice, and saved sessions.</li>
+   <li><b>Voice:</b> natural reading and microphone transcription use Deepgram through a Fly Sprite connector; locally they fall back to your device voice or text.</li>
+   <li><b>Not claimed:</b> that anyone learns to cook better, or that the notebook judges culture, taste or pronunciation. It only checks agreement with what a human approved.</li></ul></section>
+   <section class="deskcard"><h3>Teach it your own recipe</h3><p class="fine">Four yes/no conditions, three actions, your own words. Starts a clean session, no sample history.</p><button type="button" class="btn small" data-act="custom">Start a custom practice</button></section>
+   <section class="deskcard"><h3>Your notebook</h3><div class="btn-row"><button type="button" class="btn small ghost" data-act="export">Download JSON</button><button type="button" class="btn small ghost" data-act="fresh">Start over (fresh Nana)</button></div></section>`;
+}
+function customHTML() {
+  const f = (i) => `<div class="cond"><input id="ax-${i}" maxlength="40" placeholder="Condition ${i + 1} (e.g. weather)"><input id="a-${i}" maxlength="40" placeholder="value A"><input id="b-${i}" maxlength="40" placeholder="value B"></div>`;
+  return `<div class="sheet-head"><h2 id="sheet-title">Your own recipe</h2><button type="button" class="x" data-act="close" aria-label="Close">✕</button></div><div class="sheet-body">
+   <label class="lbl" for="t">Name</label><input id="t" maxlength="100" placeholder="Grandpa’s tea">
+   <div class="lbl">Four conditions, two values each</div>${[0, 1, 2, 3].map(f).join('')}
+   <div class="lbl">Three actions (first for value A of condition 1, second for value B, third reserved for a later correction)</div>
+   ${[0, 1, 2].map(i => `<input id="act-${i}" maxlength="150" placeholder="Action ${i + 1}">`).join('')}
+   <label class="lbl" for="src">Your instruction, in your words</label><textarea id="src" maxlength="1000" rows="3"></textarea>${micUI('src')}
+   <p class="fine">Use fictional or non-sensitive practices only. You approve the starting rule by creating it.</p><button type="button" class="btn big" data-act="create">Create and start</button></div>`;
+}
+
+/* ---------- render ---------- */
 function render() {
-  document.querySelectorAll('nav button').forEach(b => {
-    const activeTab = b.dataset.view === view;
-    b.classList.toggle('active', activeTab);
-    b.setAttribute('aria-current', activeTab ? 'page' : 'false');
-  });
-  document.querySelectorAll('.role-btn').forEach(b => {
-    const activeRole = b.dataset.role === role;
-    b.classList.toggle('active', activeRole);
-    b.setAttribute('aria-pressed', String(activeRole));
-  });
-
-  if (state.revoked) {
-    $('#main').innerHTML =
-      title('Withdrawn', 'This knowledge is no longer available.', 'The source was withdrawn by the demo contributor. New practice and audio requests are blocked.') +
-      panel('<h2>Ask the contributor</h2><p class="sub">Local recordings and active derived text were removed. External snapshots are not guaranteed deleted.</p><div class="spacer"></div>' + navBtn('Start a new fictional practice', 'create'));
-    return;
-  }
-
-  $('#main').innerHTML = ({ practice, impact, handoff, create }[view])();
-
-  on('listen', () => {
-    if (active().source.media) {
-      const a = new Audio('/api/clip/' + active().source.media);
-      a.play().catch(e => toast(e.message));
-    } else speak();
-  });
-  on('natural-voice', narrate);
-  on('record', record);
-  on('switch-contributor', () => setRole('contributor'));
-  on('switch-learner', () => setRole('learner'));
-  document.querySelectorAll('.switch-to-contrib-inline').forEach(b => b.addEventListener('click', () => setRole('contributor')));
-
-  on('toggle-boundary', () => { boundaryOpen = !boundaryOpen; render(); });
-  on('dismiss-boundary', () => { boundaryResult = null; render(); });
-  document.querySelectorAll('.boundary-try').forEach(b => b.addEventListener('click', async () => {
-    const isMissing = b.dataset.case === 'missing';
-    const ctx = isMissing ? {} : { unknown_condition: 'unapproved' };
-    const label = isMissing ? 'Incomplete context (missing conditions)' : 'Unknown condition (outside approved domain)';
-    const x = await post('boundary', { context: ctx });
-    if (x) {
-      boundaryResult = { result: x.result, label };
-      render();
-      toast('Outside the approved record: ask the contributor.');
-    }
-  }));
-
-  on('welcome', async () => {
-    if (!confirm('Open a new fictional sandbox?')) return;
-    const x = await post('create_skill', { template: 'welcome', approved: true });
-    if (x) nav('practice');
-  });
-
-  on('create-skill', async () => {
-    if (!$('#new-approve').checked) { toast('Approve the two initial rules first.'); return; }
-    if (!confirm('Start a separate sandbox session?')) return;
-    const axes = [0, 1, 2, 3].map(i => ({ name: $('#axis-' + i).value, a: $('#a-' + i).value, b: $('#b-' + i).value }));
-    const x = await post('create_skill', {
-      template: 'custom',
-      approved: true,
-      title: $('#skill-title').value,
-      axes,
-      actions: [0, 1, 2].map(i => $('#act-' + i).value),
-      source: $('#new-source').value,
-      clip: audioId
-    });
-    if (x) nav('practice');
-  });
-
-  document.querySelectorAll('.choice').forEach(b => b.addEventListener('click', () => {
-    selected = b.dataset.answer;
-    document.querySelectorAll('.choice').forEach(x => {
-      x.classList.toggle('selected', x === b);
-      x.setAttribute('aria-pressed', String(x === b));
-    });
-  }));
-
-  on('submit', async () => {
-    if (!selected) { toast('Choose an action first.'); return; }
-    const x = await post('attempt', { mission: latest().id, response: selected, why: $('#why')?.value || '', clip: audioId });
-    if (x) { selected = null; audioId = null; render(); }
-  });
-
-  on('next', async () => {
-    const x = await post('next');
-    selected = null;
-    render();
-    if (x === null) toast('No more bounded practice cases available.');
-  });
-
-  on('correct', async () => {
-    if (!$('#approve').checked) { toast('Contributor approval required.'); return; }
-    const condition = {};
-    for (const [i, k] of Object.keys(state.axes).entries()) {
-      const val = $('#cond-' + i).value;
-      if (val) condition[k] = val;
-    }
-    const x = await post('correct', {
-      condition,
-      answer: $('#correction-action').value,
-      note: $('#note').value,
-      approved: true,
-      version: active().version,
-      clip: audioId
-    });
-    if (x) {
-      toast('Correction approved — see what changed and what stayed.');
-      render();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  });
-
-  on('revoke', async () => {
-    if (!confirm('Withdraw this source and remove local recordings?')) return;
-    const x = await post('revoke', { confirmed: true });
-    if (x) render();
-  });
-
-  on('request-question', async () => {
-    const x = await post('request_question');
-    if (x) { render(); toast('Follow-up questions enabled.'); }
-  });
-
-  on('manual', async () => {
-    const x = await post('manual_tick');
-    if (x) { render(); if (!x.queued) toast('No question due or one is already pending.'); }
-  });
-
-  async function saveTeach(request_review) {
-    const x = await post('teachback', { text: $('#teach').value, clip: audioId, request_review });
-    if (x) {
-      audioId = null;
-      render();
-      toast(request_review ? 'Saved for Contributor review; practice remains open.' : 'Saved for your own practice.');
-    }
-  }
-  on('teachback', () => saveTeach(false));
-  on('teachback-review', () => saveTeach(true));
-
-  document.querySelectorAll('.ask-review').forEach(b => b.addEventListener('click', async () => {
-    const x = await post('request_review', { id: b.dataset.id });
-    if (x) render();
-  }));
-
-  document.querySelectorAll('.review').forEach(b => b.addEventListener('click', async () => {
-    const note = $('#review-' + b.dataset.id)?.value || '';
-    const x = await post('review', { id: b.dataset.id, approved: true, decision: b.dataset.decision, note });
-    if (x) render();
-  }));
-
-  document.querySelectorAll('.qanswer').forEach(b => b.addEventListener('click', async () => {
-    if (!$('#qapprove')?.checked) { toast('Confirm your answer first.'); return; }
-    const x = await post('answer_question', { question: b.dataset.q, answer: b.dataset.answer, approved: true });
-    if (x) render();
-  }));
-
-  on('reload', () => refresh().catch(e => toast(e.message)));
-  on('export', () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = 'home-tongue-demo.json'; a.click(); URL.revokeObjectURL(url);
-  });
+  if (!state) return;
+  const b = $('#desk-count'), n = deskCount(); b.textContent = n; b.hidden = !n;
+  document.querySelectorAll('.tab').forEach(t => { const on = t.dataset.go === tab; t.classList.toggle('active', on); t.setAttribute('aria-current', on ? 'page' : 'false'); });
+  if (TOKEN) { document.body.classList.add('desk-mode'); $('#main').innerHTML = `<section class="hero small"><p class="eyebrow">Nana’s private page</p><h1>${E(persona())}, this is yours.</h1></section><section class="card notebook">${state.versions.map(r => notePage(r, 0, r === active())).join('')}</section><section class="card desk-inline">${state.revoked ? '<p>This recipe was withdrawn.</p>' : deskHTML()}</section>`; previewCorrection(); return; }
+  if (state.revoked) { $('#main').innerHTML = `<section class="hero"><p class="eyebrow">Withdrawn</p><h1>This recipe was taken back.</h1><p class="lede">Practice is stopped and local recordings were deleted. Copies elsewhere can’t be recalled.</p><button type="button" class="btn" data-act="fresh">Start a fresh fictional kitchen</button></section>`; return; }
+  const scroll = window.scrollY;
+  $('#main').innerHTML = tab === 'book' ? bookView() : cook();
+  window.scrollTo(0, scroll);
+  if (sheet === 'desk') { const el = $('.sheet-body'); if (el && !document.activeElement?.closest('#sheet')) el.innerHTML = deskHTML(); previewCorrection(); }
 }
+function go(t) { tab = t; closeSheet(); history.replaceState(null, '', '#' + t); render(); window.scrollTo(0, 0); }
 
-// Global event delegation for navigation & role switching (prevents duplicate-ID bugs)
-document.addEventListener('click', e => {
-  const navEl = e.target.closest('[data-nav]');
-  if (navEl) {
-    e.preventDefault();
-    nav(navEl.dataset.nav);
-    return;
-  }
-  const roleEl = e.target.closest('[data-role]');
-  if (roleEl) {
-    e.preventDefault();
-    setRole(roleEl.dataset.role);
-  }
+/* ---------- events ---------- */
+document.addEventListener('click', async e => {
+  const t = e.target;
+  const g = t.closest('[data-go]'); if (g) { e.preventDefault(); return go(g.dataset.go); }
+  const ch = t.closest('.choice');
+  if (ch) { const m = pending(); if (!m) return; const x = await post('attempt', { mission: m.id, response: ch.dataset.answer, why: '' }); if (x) { last = { attempt: x }; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); } return; }
+  const cl = t.closest('[data-cell]'); if (cl) { mapSel = mapSel === cl.dataset.cell ? null : cl.dataset.cell; return render(); }
+  const pr = t.closest('[data-probe]');
+  if (pr) { probe[pr.dataset.probe] = pr.dataset.v; probeOut = null;
+    if (Object.keys(state.axes).every(k => probe[k])) { const ctx = Object.fromEntries(Object.keys(state.axes).map(k => [k, probe[k]])); const r = await post('boundary', { context: ctx }); if (r) probeOut = { ask: r.result === 'ASK', answer: r.result }; }
+    return render(); }
+  const hr = t.closest('[data-hear]'); if (hr) { const which = hr.dataset.hear === 'all' ? 'v1' : hr.dataset.hear; return hear(which, hr.dataset.text, hr); }
+  const mic = t.closest('[data-mic]'); if (mic) return record(mic.dataset.mic, mic);
+  const qa = t.closest('[data-q]'); if (qa) { if (await post('answer_question', { question: qa.dataset.q, answer: qa.dataset.a, approved: true }) !== undefined) { toast('Answer saved. The agent will choose what to ask next.'); render(); openSheet('desk'); } return; }
+  const rv = t.closest('[data-rv]'); if (rv) { if (await post('review', { id: rv.dataset.rv, approved: true, decision: rv.dataset.d, note: $('#rn-' + rv.dataset.rv)?.value || '' }) !== undefined) { render(); openSheet('desk'); } return; }
+  const a = t.closest('[data-act]'); if (!a) { if (t.id === 'sheet-back') closeSheet(); return; }
+  const act = a.dataset.act;
+  if (act === 'close') return closeSheet();
+  if (act === 'open-desk') return openSheet('desk');
+  if (act === 'dismiss-away') { away = null; return render(); }
+  if (act === 'next') { last = null; const x = await post('next'); if (x === null) toast('You’ve cooked every kitchen there is — nice.'); return render(); }
+  if (act === 'tick') { const x = await post('manual_tick'); if (x) { toast(x.queued ? 'Done — logged as a manual run.' : 'Nothing new to prepare right now.'); render(); } return; }
+  if (act === 'gap') { const ctx = Object.fromEntries(Object.keys(state.axes).map(k => [k, state.axes[k].includes(probe[k]) ? probe[k] : 'other'])); if (await post('flag_gap', { context: ctx })) { toast(`Left for ${persona()}. The agent still won’t guess.`); render(); } return; }
+  if (act === 'teach') { const text = $('#teach').value; if (!text.trim()) return toast('Write a sentence first.'); if (await post('teachback', { text, clip: audioId, request_review: a.dataset.review === '1' })) { audioId = null; toast(a.dataset.review === '1' ? `Sent to ${persona()}.` : 'Saved.'); render(); } return; }
+  if (act === 'approve') {
+    const condition = {}; Object.keys(state.axes).forEach((k, i) => { const v = $('#c-ax-' + i).value; if (v) condition[k] = v; });
+    const x = await post('correct', { condition, answer: $('#c-ans').value, note: $('#c-note').value, approved: true, version: active().version, clip: audioId });
+    if (x) { audioId = null; voiceNote = ''; last = null; mapSel = null; if (!TOKEN) { closeSheet(); tab = 'cook'; history.replaceState(null, '', '#cook'); } toast('Page turned. Only the affected kitchens changed.'); render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    return; }
+  if (act === 'desk-link') { const x = await post('desk_link'); if (x?.token) { const url = `${location.origin}/nana/${x.token}`, o = $('#link-out'); o.hidden = false; o.innerHTML = `<input readonly value="${E(url)}" aria-label="Private link"><span class="fine">Anyone with this link can approve changes. Keep it private; it stops working if you withdraw.</span>`; o.querySelector('input').select(); } return; }
+  if (act === 'withdraw') { if (confirm('Withdraw this recipe? Practice stops and recordings are deleted.')) { if (await post('revoke', { confirmed: true })) { closeSheet(); render(); } } return; }
+  if (act === 'export') { const u = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = 'home-tongue-notebook.json'; l.click(); URL.revokeObjectURL(u); return; }
+  if (act === 'print') return window.print();
+  if (act === 'fresh') { if (!confirm('Start a fresh fictional kitchen? Your current one stays saved only as long as this browser keeps its cookie.')) return; const x = await post('create_skill', { template: 'rice', approved: true }); if (x) { last = null; probe = {}; probeOut = null; closeSheet(); go('cook'); } return; }
+  if (act === 'custom') { $('#sheet').innerHTML = customHTML(); return; }
+  if (act === 'create') {
+    const x = await post('create_skill', { template: 'custom', approved: true, title: $('#t').value, axes: [0, 1, 2, 3].map(i => ({ name: $('#ax-' + i).value, a: $('#a-' + i).value, b: $('#b-' + i).value })), actions: [0, 1, 2].map(i => $('#act-' + i).value), source: $('#src').value, clip: audioId });
+    if (x) { last = null; probe = {}; probeOut = null; audioId = null; closeSheet(); go('cook'); } return; }
 });
-
-window.addEventListener('hashchange', () => {
-  const next = hashToView();
-  if (next !== view) nav(next, false);
-});
-
-try {
-  const savedRole = sessionStorage.getItem('ht_role');
-  if (savedRole === 'learner' || savedRole === 'contributor') role = savedRole;
-} catch (_) {}
-
-view = hashToView();
-if (!window.location.hash) history.replaceState(null, '', '#' + view);
-refresh().catch(e => { $('#main').textContent = 'Could not open the practice room. ' + e.message; });
+document.addEventListener('input', e => { if (e.target.closest('#sheet, .desk-inline')) previewCorrection(); });
+document.addEventListener('change', e => { if (e.target.closest('#sheet, .desk-inline')) previewCorrection(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) closeSheet(); });
+$('#desk-btn').addEventListener('click', () => openSheet('desk'));
+$('#more-btn').addEventListener('click', () => openSheet('more'));
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if ((h === 'cook' || h === 'book') && h !== tab) go(h); });
+if (location.hash === '#book') tab = 'book';
+load().catch(e => { $('#main').innerHTML = `<p class="loading">Couldn’t open the kitchen. ${E(e.message)}</p>`; });

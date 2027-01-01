@@ -15,7 +15,7 @@ def uid(): return uuid.uuid4().hex
 def now(): return int(time.time())
 def profile(s):
     d=s.get('domain',domain.PAPER)
-    order=d.get('axis_order',list(domain.PAPER['axes']) if d['title']==domain.PAPER['title'] else list(domain.WELCOME['axes']) if d['title']==domain.WELCOME['title'] else list(d['axes']))
+    order=d.get('axis_order',list(domain.PAPER['axes']) if d['title']==domain.PAPER['title'] else list(domain.WELCOME['axes']) if d['title']==domain.WELCOME['title'] else list(domain.RICE['axes']) if d['title']==domain.RICE['title'] else list(d['axes']))
     return {**d,'axes':{k:d['axes'][k] for k in order}}
 def valid(ctx,d=domain.PAPER): return isinstance(ctx,dict) and set(ctx)==set(d['axes']) and all(ctx[k] in d['axes'][k] for k in d['axes'])
 def rule_digest(rule): return digest({'body':rule['body'],'domain':rule['domain']}) if 'domain' in rule else digest(rule['body'])
@@ -38,20 +38,21 @@ def active(s): return s['versions'][-1] if s['versions'] and not s['revoked'] el
 
 def initial(d=None, source=None, seed=True):
     d=d or domain.PAPER
-    d={**d,'axis_order':list(d['axes'])} if d not in (domain.PAPER,domain.WELCOME) else d
+    d={**d,'axis_order':list(d['axes'])} if d not in (domain.PAPER,domain.WELCOME,domain.RICE) else d
+    fx=d.get('fixture') if seed else None
     k=next(iter(d['axes'])); a,b=d['axes'][k]
     body=[{'when':{k:a},'answer':'FOLD'},{'when':{k:b},'answer':'SCORE'}]
-    text=source or ('For our paper parcel practice, use the existing guide on soft paper. On stiff paper, make a gentle guide crease first.' if d==domain.PAPER else WELCOME_TEXT)
+    text=source or (fx['text'] if fx else 'For our paper parcel practice, use the existing guide on soft paper. On stiff paper, make a gentle guide crease first.' if d==domain.PAPER else WELCOME_TEXT)
     r=make_rule(body,1,{'text':text,'kind':'fictional fixture' if seed else 'sandbox contributor-approved instruction','media':None},d if d!=domain.PAPER else None)
-    s={'domain':copy.deepcopy(d),'versions':[r],'attempts':[],'missions':[],'events':[],'requests':{},'questions':[],'observations':{},'revoked':False,'receipts':[], 'teachbacks':[], 'consumed':[], 'due':now(), 'created':now(), 'questions_enabled':seed}
+    s={'domain':copy.deepcopy(d),'versions':[r],'attempts':[],'missions':[],'events':[],'requests':{},'questions':[],'observations':{},'revoked':False,'receipts':[], 'teachbacks':[], 'consumed':[], 'due':now(), 'created':now(), 'questions_enabled':seed,'gaps':[],'seen':now(),'desk_demo':True}
     cs=domain.contexts(d)
     if seed:
         # Two prior decisions affected by the prepared exception, one unaffected.
-        indices=[0,12,13] if d==domain.PAPER else [0,8,9]
+        indices=fx['seed'] if fx else [0,12,13] if d==domain.PAPER else [0,8,9]
         for i in indices:
             ctx=cs[i];ans=evaluate(r,ctx)
             s['attempts'].append({'id':uid(),'context':ctx,'response':ans,'expected':ans,'status':'SUPPORTED','version':1,'seed':True,'why':'Seeded demonstration history'})
-    mission(s,preferred=cs[14] if d==domain.PAPER else cs[12] if seed else None);return s
+    mission(s,preferred=cs[fx['first']] if fx else cs[14] if d==domain.PAPER else cs[12] if seed else None);return s
 
 def learning(s):
     r=active(s);by={}
@@ -133,7 +134,7 @@ def attempt(s, mid, response, why):
     a={'id':uid(),'context':m['context'],'response':response,'expected':expected,'status':'SUPPORTED' if response==expected else 'NEEDS_REVIEW','version':r['version'],'seed':False,'why':why[:800]}
     s['attempts'].append(a);event(s,'attempt',attempt=a['id']);return a
 
-def correct(s, condition, answer, note, approved, media=None):
+def correct(s, condition, answer, note, approved, media=None, via='demo'):
     if s['revoked'] or not approved:raise ValueError('Active contributor approval required')
     if not note.strip():raise ValueError('Explain the correction before approving')
     d=profile(s);axes=d['axes'];cs=domain.contexts(d)
@@ -142,7 +143,7 @@ def correct(s, condition, answer, note, approved, media=None):
     if not old or rule_digest(old)!=old['hash']:raise ValueError('Source integrity check failed')
     # materialize finite table; replace only matching cells, no silent precedence
     body=[{'when':c,'answer':answer if all(c[k]==v for k,v in condition.items()) else evaluate(old,c)} for c in cs]
-    new=make_rule(body,old['version']+1,{'text':note[:1000],'kind':'contributor-approved demo correction','media':media},d if 'domain' in old else None)
+    new=make_rule(body,old['version']+1,{'text':note[:1000],'kind':'contributor-approved demo correction','media':media,'approved_via':via},d if 'domain' in old else None)
     affected=[c for c in cs if evaluate(old,c)!=evaluate(new,c)]
     if not affected:raise ValueError('The correction does not change any decision')
     s['versions'].append(new)
@@ -155,7 +156,7 @@ def correct(s, condition, answer, note, approved, media=None):
     for t in s['teachbacks']:
         if t['status'] in ('APPROVED','AWAITING_CONTRIBUTOR'):t['status']='REVIEW_REQUIRED'
     s['transfer']=transfer_plan(s,old,new)
-    s['observations']={}; s['due']=now();event(s,'correction',version=new['version'],changed=len(affected));mission(s)
+    s['gaps']=[];s['observations']={}; s['due']=now();event(s,'correction',version=new['version'],changed=len(affected),via=via);mission(s)
     return new
 
 def hypotheses(d=domain.PAPER):
@@ -214,13 +215,32 @@ def tick(s,source,stamp=None):
     if not q:s['questions_enabled']=False;return queued
     s['questions'].append(q);s['receipts'].append({'id':uid(),'at':stamp,'source':source,'kind':'question_queued','question':q['id'],'version':q['version']});event(s,'question_queued',question=q['id']);return True
 
-def respond(s,qid,answer,approved):
+def respond(s,qid,answer,approved,via='demo'):
     q=next((x for x in s['questions'] if x['id']==qid and x['status']=='PENDING'),None)
     if not q or not active(s) or q['version']!=active(s)['version'] or not approved or answer not in ('YES','NO','UNKNOWN'):raise ValueError('Current question and approval required')
     q['status']='ANSWERED';q['answer']=answer
     if answer!='UNKNOWN':s['observations'][str(q['index'])]=answer
     else:s['questions_enabled']=False
-    s['due']=now()+86400;event(s,'question_answered',question=qid,answer=answer)
+    s['due']=now()+86400;event(s,'question_answered',question=qid,answer=answer,via=via)
+
+def flag_gap(s,context):
+    d=profile(s)
+    if s['revoked'] or not active(s):raise ValueError('No active source')
+    if not isinstance(context,dict):raise ValueError('Invalid situation')
+    clean={k:(context.get(k) if context.get(k) in d['axes'][k] else 'other') for k in d['axes']}
+    if all(v!='other' for v in clean.values()):raise ValueError('The notebook already covers this')
+    if any(g['context']==clean for g in s.setdefault('gaps',[])):return next(g for g in s['gaps'] if g['context']==clean)
+    if len(s['gaps'])>=10:raise ValueError('Nana already has enough open questions')
+    g={'id':uid(),'context':clean,'at':now()};s['gaps'].append(g);event(s,'gap_flagged',gap=g['id']);return g
+
+def away(s,since):
+    """Real, attributed activity after `since`; never synthesised."""
+    out=[]
+    for r in s.get('receipts',[]):
+        if r['at']>since:out.append({'at':r['at'],'kind':r['kind'],'source':r['source']})
+    for e in s.get('events',[]):
+        if e['at']>since and e['kind'] in ('correction','question_answered','teachback_review') and e.get('via')!='demo':out.append({'at':e['at'],'kind':e['kind'],'source':e.get('via','desk')})
+    return sorted(out,key=lambda x:x['at'])[-8:]
 
 def revoke(s):
     s['revoked']=True
@@ -233,11 +253,11 @@ def revoke(s):
     for a in s['attempts']:a['context']={}
     for m in s['missions']:m['context']={}
     for q in s['questions']:q['context']={}
-    s.pop('transfer',None);s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
+    s.pop('transfer',None);s['gaps']=[];s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
 
 def public(s):
     out=copy.deepcopy(s);out.pop('requests',None);out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
-    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);return out
+    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);return out
 

@@ -11,7 +11,7 @@ fly sprites services register "$SPRITE" http --port 8080 --cwd /home/sprite/home
 # Register can update a running definition without replacing the loaded Python process.
 fly sprites services restart "$SPRITE" http
 # Check the actual running revision and state schema, not just an HTTP 200.
-if ! fly sprites exec -s "$SPRITE" -- bash -lc 'set -o pipefail; for i in $(seq 1 15); do if curl --fail --silent --connect-timeout 2 --max-time 3 http://127.0.0.1:8080/health | python3 -c '"'"'import json,sys; d=json.load(sys.stdin); assert d.get("revision")==sys.argv[1] and d.get("state_schema")==4; print(json.dumps(d))'"'"' "$1" 2>/dev/null; then exit 0; fi; sleep 2; done; exit 1' _ "$REV"; then
+if ! fly sprites exec -s "$SPRITE" -- bash -lc 'set -o pipefail; for i in $(seq 1 15); do if curl --fail --silent --connect-timeout 2 --max-time 3 http://127.0.0.1:8080/health | python3 -c '"'"'import json,sys; d=json.load(sys.stdin); assert d.get("revision")==sys.argv[1] and d.get("state_schema")==5; print(json.dumps(d))'"'"' "$1" 2>/dev/null; then exit 0; fi; sleep 2; done; exit 1' _ "$REV"; then
   echo "Health check failed after bounded retries. Recent service output:" >&2
   fly sprites services logs "$SPRITE" http --no-tail || true
   exit 1

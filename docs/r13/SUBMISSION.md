@@ -63,7 +63,7 @@ Say only what has been run live. Lines marked ◆ need runbook steps 3 or 4 firs
 >
 > Built on a Sprite for @flydotio Hack-mas
 
-**LinkedIn.** Most of what families know is "it depends", and it lives in one person's head. For Fly.io Hack-mas I built Home Tongue: a cloth where each square is one situation. The person who knows approves an answer with one stitch, and you see exactly where it applies and where it doesn't. Between visits, an agent on a @flydotio Sprite looks for the question nobody has asked. It never answers for them. The grandmother in the demo is fictional and her voice is synthetic (Deepgram); the rules, the history and the schedule are real.
+**LinkedIn.** Most of what families know is "it depends", and it lives in one person's head. For Fly.io Hack-mas I built Home Tongue: a cloth where each square is one situation. The person who knows approves an answer with one stitch, and you see exactly where it applies and where it doesn't. Between visits, an agent on a @flydotio Sprite looks for the question nobody has asked. It never answers for them. The grandmother in the demo is fictional and her voice is synthetic (Deepgram); the rules and the schedule are real.
 
 Use "the schedule is real" only after the verifier says CONFIRMED.
 

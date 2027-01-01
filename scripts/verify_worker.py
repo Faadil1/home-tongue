@@ -2,7 +2,7 @@
 """Did Fly's scheduler start that run? Compares Fly's automation record with the app's receipts. Reads two files, touches nothing.
 Fly does not label a run as scheduled or manual, so this looks for what a manual start would disturb: the run began at the minute it was due,
 it is the only worker run since then, and the app finished its own receipt inside Fly's start-to-finish window.
-What it can't see: somebody pressing `automations run` in the very seconds the schedule was due. Late runs are reported as inconclusive, never as proof."""
+What it can't see: somebody pressing `automations run` from 10 seconds before to 45 seconds after the due time, if the schedule itself did not fire. Late runs are reported as inconclusive, never as proof."""
 import argparse, json, re, sys
 from datetime import datetime
 

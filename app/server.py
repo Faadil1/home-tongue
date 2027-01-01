@@ -13,8 +13,8 @@ NARRATION_MAX_SECONDS=40
 NARRATION_ATTEMPTS=2
 MAX_DAILY_AUDIO=50
 MAX_SESSIONS=500
-IDLE=3600
-UNUSED=120
+IDLE=86400
+UNUSED=10
 VOICE='aura-2-athena-en' # Deepgram lists it as mature, calm, for storytelling
 OLD_VOICE='aura-2-thalia-en' # the earlier welcome sentence keeps the voice it was cached with
 SCHEMA=5
@@ -55,13 +55,15 @@ def revision():
 
 BLANK="""json_array_length(state,'$.versions')=1 AND json_array_length(state,'$.attempts')<=3 AND json_array_length(state,'$.gaps')=0 AND json_array_length(state,'$.teachbacks')=0 AND json_extract(state,'$.versions[0].source.kind')='fictional fixture'"""
 def room(c):
-    """A public demo must not lock out the next visitor. At capacity, cloths nobody has touched go first, then the longest idle."""
-    def count():return c.execute('SELECT count(*) FROM sessions').fetchone()[0]
-    for where,age in ((' AND '+BLANK+" AND state LIKE '%\"seed\":true%' AND state NOT LIKE '%\"ANSWERED\"%' AND (SELECT count(*) FROM json_each(state,'$.attempts') WHERE json_extract(value,'$.seed') IS NULL)=0",UNUSED),('',IDLE)):
-        over=count()-MAX_SESSIONS+1
-        if over<=0:return
-        c.execute('DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE touched<?'+where+' ORDER BY touched LIMIT ?)',(core.now()-age,max(over,25)))
-    if count()>=MAX_SESSIONS:raise ValueError('Every seat is taken right now. Try again in a few minutes.')
+    """A public demo must not lock out the next visitor, nor lose anyone's work to a crowd. At capacity, the oldest cloths nobody has touched
+    go, one for each seat needed. A cloth with work in it goes only if there is nothing else, it has no private link, and nobody came for a day."""
+    def over():return c.execute('SELECT count(*) FROM sessions').fetchone()[0]-MAX_SESSIONS+1
+    free=' AND NOT EXISTS(SELECT 1 FROM desks WHERE desks.session=sessions.id)'
+    untouched=free+' AND '+BLANK+" AND state LIKE '%\"seed\":true%' AND state NOT LIKE '%\"ANSWERED\"%' AND (SELECT count(*) FROM json_each(state,'$.attempts') WHERE json_extract(value,'$.seed') IS NULL)=0"
+    for where,age in ((untouched,UNUSED),(free,IDLE)):
+        if over()<=0:return
+        c.execute('DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE touched<=?'+where+' ORDER BY touched LIMIT ?)',(core.now()-age,over()))
+    if over()>0:raise ValueError('Every seat is taken right now. Try again in a few minutes.')
 
 def view(c,s,who='learner'):
     out=core.public(s,who);r=c.execute("SELECT started FROM runs WHERE source='cron_exec' AND finished IS NOT NULL AND started>=? ORDER BY started DESC LIMIT 1",(s.get('created',0),)).fetchone()

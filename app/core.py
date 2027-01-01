@@ -214,7 +214,16 @@ def hypotheses(d=domain.PAPER):
 
 COSTS=[1+(c['paper']=='stiff')+(c['shape']=='long')*2 for c in CONTEXTS]
 
+_picked={}
 def select(s):
+    """The same answers always lead to the same question, and fresh cloths are all alike: work it out once."""
+    key=canonical([list(profile(s)['axes'].items()),s['observations'],[q['context'] for q in s['questions'] if q['status']=='ANSWERED' and q['answer']=='UNKNOWN'],[x['context'] for x in s.get('disputed',[]) if not x.get('inferred')]])
+    if key not in _picked:
+        if len(_picked)>=2000:_picked.clear()
+        _picked[key]=_select(s)
+    q,n=_picked[key];return q and {**copy.deepcopy(q),'id':uid(),'version':active(s)['version'],'at':now()},n
+
+def _select(s):
     d=profile(s);cs=domain.contexts(d);axes=list(d['axes']);costs=[1+int(c[axes[0]]==d['axes'][axes[0]][1])+2*int(c[axes[2]]==d['axes'][axes[2]][1]) for c in cs]
     hs=[h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]
     skip=[q['context'] for q in s['questions'] if q['status']=='ANSWERED' and q['answer']=='UNKNOWN']+[x['context'] for x in s.get('disputed',[]) if not x.get('inferred')] # she couldn't say, or already said it differs: don't ask again

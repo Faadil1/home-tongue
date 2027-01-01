@@ -33,3 +33,8 @@ Owner approved continuation after private screenshots. New default fictional hos
 - Independent reviews before and after, evidence, tests and limits: `docs/HT-R11-CREATIVE-LEAP.md`.
 - Not done here: no deployment, merge, PR, submission, paid call or provider call. Live Deepgram voice, a real Fly schedule firing this build, and the spend cap remain owner-verified gates.
 - A square she calls different has no answer until her stitch runs through it; squares the agent infers are withheld too (`disputed`, optional field).
+
+## HT-R13 — final qualification (2027-01-01 UTC)
+- Branch `review/ht-r13-final-qualification` from `6402a6a`. Official deadline verified as Jan 2 02:59 EST; the form requires a public demo URL and a public post tagging @flydotio, both missing. See docs/HT-R13-FINAL-QUALIFICATION.md.
+- Three independent reviews fixed. Nothing deployed, scheduled, generated or published from here. Live proof waits for the owner: docs/r13/LIVE-RUNBOOK.md.
+- The worker logs a run as scheduled only with `--scheduled`, which only the automation passes.

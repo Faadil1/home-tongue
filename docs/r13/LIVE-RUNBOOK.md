@@ -123,7 +123,13 @@ A later `scripts/preview.sh` keeps whatever you chose here.
 
 ## Rollback
 
-R11 (`ba81bcf`) and R12 (`6402a6a`) are untouched and read the same database. R12 was tested on a database written by R13. To go back to R12 and keep visitors' cloths:
+R11 (`ba81bcf`) and R12 (`6402a6a`) are untouched and read the same database. R12 was tested on a database written by R13. First pause the automation, because R12's worker does not know `--scheduled`:
+
+```bash
+scripts/qualify-worker.sh pause
+```
+
+To go back to R12 and keep visitors' cloths:
 
 ```bash
 git worktree add ../ht-rollback 6402a6a
@@ -148,17 +154,18 @@ fly sprites checkpoint list -s home-tongue
 | Fly started it within 45 seconds of the scheduled time, exit 0, **and** one app receipt inside that window, the only one since, same revision | The scheduler started it |
 | "Planned, not done" in the app | Nothing. It is a proposal |
 
-`scripts/verify_worker.py` applies the third row. A later start is reported as `INCONCLUSIVE`, because a catch-up by Fly and a manual start look alike. One gap remains: Fly does not label manual runs, so pressing `automations run` within seconds of the scheduled time would pass. Don't.
+`scripts/verify_worker.py` applies the third row. A later start is reported as `INCONCLUSIVE`, because a catch-up by Fly and a manual start look alike. One gap remains: Fly does not label manual runs, so pressing `automations run` from 10 seconds before to 45 seconds after the due time would pass if the schedule itself had not fired. Nobody should touch it in those minutes.
 
 ## Costs
 
 | Call | When | Price | Amount |
 |---|---|---|---|
 | Aura-2 narration | Once per line, then cached for everyone | [$0.030 per 1,000 characters](https://deepgram.com/pricing) | 561 characters, **$0.017** once |
-| Failed narration | At most 2 attempts per line | as above | $0.034 worst case |
+| Welcome routine's line | Once, if someone opens that cloth and presses Hear | as above | 146 characters, $0.004 once |
+| Failed narration | At most 2 attempts per line per day, a minute apart | as above | $0.04 a day, worst case |
 | Nova-3 transcription | Someone records a clip, 25 s at most | $0.0043 per minute | $0.002 a clip, 50 clips a day at most: **$0.09 a day** |
 | Worker, folding, approving, caching | always | no Deepgram call | $0 |
 
-Last known Deepgram credit: $200 (owner report, Dec 30). January 1 to 7 at the cap every day: about $0.65.
+Last known Deepgram credit: $200 (owner report, Dec 30). January 1 to 7 at every cap, every day: about $1.
 
 **Fly:** each scheduled wake is a fraction of a cent. Visitors are the real cost: at [list price](https://docs.fly.io/sprites/sprites-2/overview) an awake Sprite holding about half a gigabyte of memory costs roughly 1 to 2 cents an hour, so $0.75 is roughly 40 to 70 awake hours. That is an estimate; `scripts/status.sh` shows the real figure. **If the limit is reached, the page is down until you raise it or the month ends.** Check it daily while judges are looking.

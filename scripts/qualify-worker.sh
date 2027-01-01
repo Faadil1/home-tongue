@@ -3,7 +3,7 @@
 #   start   one scheduled run about 4 minutes from now (creates or re-times one automation)
 #   check   read-only verdict, comparing Fly's record with the app's own receipt
 #   pause   stop it
-# Never use `automations run` on it: that is a manual start, and `check` is written to refuse it.
+# Never use `automations run` on it: that is a manual start, and `check` can tell only most of the time.
 set -euo pipefail
 SPRITE=${HT_SPRITE:-home-tongue}; NAME=ht-r13-worker; DIR=/home/sprite/home-tongue; OUT=${HT_EVIDENCE:-evidence-live}
 case "${1:-}" in

@@ -33,7 +33,7 @@ The previous interface (HT-R10) still runs on the same data at `/classic`.
 ## What is real vs. fictional
 | Real code | Fictional / fixture | Needs a Sprite |
 |---|---|---|
-| Versioned, hashed notebook; contributor approval with provenance; selective invalidation; contrast pair; abstention; gap queue; question selector; saved sessions; private desk links | Nana Rose, her recipe, 2 sample past cooks, her card and the lines she speaks | Natural voice (Deepgram Aura via connector), microphone transcription (Deepgram Nova), scheduled worker |
+| Versioned, hashed notebook; contributor approval with provenance; selective invalidation; contrast pair; abstention; gap queue; question selector; saved sessions; private desk links | Nana Rose, her recipe, 3 sample past cooks, her card and the lines she speaks | Natural voice (Deepgram Aura via connector), microphone transcription (Deepgram Nova), scheduled worker |
 
 Locally, voice falls back to your device voice or text, and "Run it now, by hand" is logged as a *manual* run, never as scheduled. No runtime LLM; no cultural, taste or pronunciation scoring; learning efficacy is unvalidated.
 

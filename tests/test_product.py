@@ -311,6 +311,15 @@ class HTTPTests(unittest.TestCase):
    with patch.object(server,'MAX_SESSIONS',n):server.room(c)
    self.assertLess(c.execute('SELECT count(*) FROM sessions').fetchone()[0],n);c.commit()
   self.assertTrue(any(not a.get('seed') for a in self.get()['state']['attempts']))
+ def test_a_crowd_never_costs_anyone_their_work(self):
+  self.post('attempt',mission=self.mission()['id'],response='FOLD',why='',desk=None);linked=self.newclient();y=self.get(linked);self.post('desk_link',client=linked,csrf=y['csrf'],desk=None)
+  for _ in range(4):self.get(self.newclient())
+  with server.db() as c:
+   keep=c.execute("SELECT count(*) FROM desks").fetchone()[0];c.execute('UPDATE sessions SET touched=?',(core.now()-7200,));c.commit();self.assertEqual(keep,1)
+  with patch.object(server,'MAX_SESSIONS',6):
+   for _ in range(4):self.get(self.newclient())
+   self.assertEqual(self.status(self.newclient().open,self.url+'/api/state'),400) # only work and brand-new visitors are left: refuse, don't delete
+  self.assertTrue(any(not a.get('seed') for a in self.get()['state']['attempts']));self.assertTrue(self.get(linked)['csrf']==y['csrf'])
  def test_slow_sender_never_holds_the_database(self):
   import socket,time as tm
   ck='; '.join(f'{k.name}={k.value}' for k in self.jar) if hasattr(self,'jar') else 'ht='+'a'*64

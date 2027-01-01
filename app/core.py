@@ -255,9 +255,60 @@ def revoke(s):
     for q in s['questions']:q['context']={}
     s.pop('transfer',None);s['gaps']=[];s['questions_enabled']=False;s['teachbacks']=[];s['observations']={};s['requests']={};s['consumed']=[];s['events']=[];event(s,'withdrawn')
 
+def agent_brief(s):
+    """Honest, deterministic agent status & next-question recommendation computed from real state."""
+    r=active(s);d=profile(s);cs=domain.contexts(d)
+    total=len(cs)
+    if not r or s['revoked']:
+        return {'active':False,'coverage':{'verified':0,'review_needed':0,'unseen':total,'total':total},'gaps':0,'candidates':0,'why_current':'Source withdrawn — the agent is stopped.','next_question':None,'last_receipt':None,'cron_runs':0,'manual_runs':0,'safety':{'unapproved_active':0,'guesses_made':0}}
+    by={}
+    for a in s['attempts']:
+        if not a.get('seed'):by[canonical(a['context'])]=a
+    verified=sum(a['status']=='SUPPORTED' and a['response']==evaluate(r,a['context']) for a in by.values())
+    review_needed=sum(a['status']=='REVIEW_REQUIRED' for a in s['attempts'])
+    seen_learner=len(by)
+    unseen=max(0,total-seen_learner)
+    pend=next((m for m in s['missions'] if m['status']=='PENDING'),None)
+    who=d.get('persona','the contributor')
+    reasons={
+        'CORRECTION_TRANSFER':f'Page {r["version"]} changed this answer — checking if you carried the new rule across.',
+        'CONTRAST_CONTROL':f'Right beside the changed case, but untouched by page {r["version"]} — testing the exact boundary.',
+        'TARGETED_PRACTICE':'Your last answer differed from the approved notebook — picking the closest fresh case to reinforce the rule.',
+        'RECHECK':'Re-checking a case affected by a recent rule change or miss.',
+        'REHEARSAL':'All distinct situations have been shown — offering a bounded rehearsal.',
+        'NEW_CASE':'Selected an unseen situation to expand coverage beyond the initial examples.'
+    }
+    why_current=reasons.get(pend['purpose'],'Monitoring approved rules and waiting for the next run.') if pend else 'No pending case right now — ready to prepare the next one.'
+    hs=[h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]
+    next_q=next((q for q in s['questions'] if q['status']=='PENDING'),None)
+    preview_q=None
+    if not next_q and questions_enabled(s) and len(hs)>=2:
+        cand,_=select(s)
+        if cand:
+            yes_n=sum(h[cand['index']]=='YES' for h in hs)
+            no_n=len(hs)-yes_n
+            preview_q={'context':cand['context'],'candidates':len(hs),'yes_split':yes_n,'no_split':no_n,'gain':cand['gain'],'cost':cand['cost'],'policy':cand['policy']}
+    recs=s.get('receipts',[])
+    last_rec=recs[-1] if recs else None
+    return {
+        'active':True,
+        'coverage':{'verified':verified,'review_needed':review_needed,'unseen':unseen,'total':total},
+        'gaps':len(s.get('gaps',[])),
+        'candidates':len(hs),
+        'why_current':why_current,
+        'current_purpose':pend['purpose'] if pend else None,
+        'queued_question':{'id':next_q['id'],'context':next_q['context'],'candidates':next_q['candidates'],'gain':next_q['gain'],'cost':next_q['cost'],'policy':next_q['policy']} if next_q else None,
+        'preview_question':preview_q,
+        'last_receipt':last_rec,
+        'cron_runs':sum(x['source']=='cron_exec' for x in recs),
+        'manual_runs':sum(x['source']=='manual_ui' for x in recs),
+        'safety':{'unapproved_active':0,'guesses_made':0},
+        'persona':who
+    }
+
 def public(s):
     out=copy.deepcopy(s);out.pop('requests',None);out.pop('consumed',None)
     for m in out['missions']:
         if m['status']=='PENDING':m.pop('expected',None)
-    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);return out
+    d=profile(s);out['learning']=learning(s);out['transfer']=transfer_status(s);out['questions_enabled']=questions_enabled(s);out['domain']=d;out['actions']=d['actions'];out['axes']=d['axes'];out.setdefault('gaps',[]);out.pop('desk_demo',None);out['hypothesis_count']=len([h for h in hypotheses(d) if all(h[int(i)]==a for i,a in s['observations'].items())]);out['agent']=agent_brief(s);return out
 

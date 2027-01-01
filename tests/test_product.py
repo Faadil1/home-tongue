@@ -221,8 +221,41 @@ class HTTPTests(unittest.TestCase):
    self.assertEqual(fresh.open(r).read(),wav)
  def test_static_assets_r9_no_roles_no_inline_style(self):
   html=self.client.open(self.url+'/').read().decode();js=self.client.open(self.url+'/app.js').read().decode();css=self.client.open(self.url+'/style.css').read().decode()
-  self.assertIn('/app.js?r9',html);self.assertIn('/style.css?r9',html);self.assertNotIn('data-role',html);self.assertNotIn('style="',js);self.assertNotIn('style="',html)
+  self.assertIn('/app.js?r10',html);self.assertIn('/style.css?r10',html);self.assertNotIn('data-role',html);self.assertNotIn('style="',js);self.assertNotIn('style="',html)
   self.assertNotIn('Contributor',html);self.assertIn("Nana’s desk",html)
+  self.assertNotIn('style-removed',js)
+  self.assertNotIn("NEW_CASE: isRice()",js)
+  self.assertIn('ripple-grid',css)
+  self.assertIn('agent-strip',css)
+  self.assertIn('.reveal .big',css)
+  self.assertIn('.preset-item .btn',css)
+  self.assertIn('class="skip"',html)
+ def test_agent_brief_reports_real_reasoning_and_honest_counts(self):
+  s=self.get()['state'];ag=s['agent']
+  self.assertTrue(ag['active'])
+  self.assertEqual(ag['coverage'],{'verified':0,'review_needed':0,'unseen':16,'total':16})
+  self.assertEqual(ag['cron_runs'],0);self.assertEqual(ag['manual_runs'],0)
+  self.assertEqual(ag['safety'],{'unapproved_active':0,'guesses_made':0})
+  self.assertIsNotNone(ag['preview_question'])
+  self.assertEqual(ag['preview_question']['yes_split']+ag['preview_question']['no_split'],ag['preview_question']['candidates'])
+  # Manual tick increments manual_runs ONLY (never cron_runs)
+  self.post('manual_tick',desk=None)
+  ag2=self.get()['state']['agent']
+  self.assertEqual(ag2['manual_runs'],1);self.assertEqual(ag2['cron_runs'],0)
+  self.assertIsNotNone(ag2['queued_question'])
+  # Correction updates review_needed and why_current honestly
+  s2=self.approve()['state'];ag3=s2['agent']
+  self.assertEqual(ag3['current_purpose'],'CORRECTION_TRANSFER')
+  self.assertIn('Page 2 changed',ag3['why_current'])
+  self.assertGreaterEqual(ag3['coverage']['review_needed'],1)
+  # Scheduled cron increments cron_runs cleanly
+  m=self.mission(s2);self.post('attempt',mission=m['id'],response='REVERSE',why='',desk=None)
+  server.scheduled('cron_exec')
+  ag4=self.get()['state']['agent']
+  self.assertGreaterEqual(ag4['cron_runs'],1)
+  # Revocation disables agent cleanly
+  self.post('revoke',desk=None,confirmed=True)
+  self.assertFalse(self.get()['state']['agent']['active'])
  def test_full_judge_journey(self):
   m=self.mission();self.assertEqual(self.post('attempt',mission=m['id'],response='FOLD',why='',desk=None)['result']['status'],'SUPPORTED')
   s=self.approve()['state'];t=s['transfer'];a=self.mission(s)

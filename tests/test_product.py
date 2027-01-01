@@ -1,6 +1,7 @@
 import io,json,os,tempfile,unittest,wave,sqlite3,threading,urllib.request,urllib.error, http.cookiejar
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
+from email.message import Message
 from app import core,server,domain
 
 class CoreTests(unittest.TestCase):
@@ -28,6 +29,29 @@ class CoreTests(unittest.TestCase):
    with wave.open(b,'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(8000);w.writeframes(b'\0\0'*(8000*seconds))
    return b.getvalue()
   self.assertEqual(server.validate_wave(clip(2)),2);self.assertRaises(ValueError,server.validate_wave,clip(26));self.assertRaises(ValueError,server.validate_wave,b'bad')
+
+ def test_narration_pcm_writes_exact_wav(self):
+  pcm=b'\0\0'*(24000*28)
+  data=server.narration_wav(pcm)
+  with wave.open(io.BytesIO(data),'rb') as w:
+   self.assertEqual((w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getnframes()),(1,2,24000,24000*28))
+   self.assertEqual(w.readframes(w.getnframes()),pcm)
+  self.assertRaises(ValueError,server.validate_wave,data) # upload cap unchanged
+  for bad in (b'',b'x'*12001,b'\0'*(24000*2*40+2)):
+   self.assertRaises(ValueError,server.narration_wav,bad)
+ def test_narration_gateway_pcm_contract(self):
+  response=MagicMock(); response.__enter__.return_value=response
+  headers=Message();headers['Content-Type']='audio/l16;rate=24000';response.headers=headers
+  response.read.return_value=b'\0\0'*24000
+  with patch.object(server,'gateway',return_value='http://sprite.internal/v1/gateway/deepgram/demo'),patch.object(server.urllib.request,'build_opener') as opener:
+   opener.return_value.open.return_value=response
+   wav=server.synthesize_demo()
+   req=opener.return_value.open.call_args.args[0]
+   self.assertIn('container=none&sample_rate=24000',req.full_url)
+   self.assertEqual(json.loads(req.data)['text'],core.WELCOME_TEXT)
+   self.assertEqual(server.validate_wave(wav),1)
+   headers.replace_header('Content-Type','application/json')
+   self.assertRaises(ValueError,server.synthesize_demo)
 
 class HTTPTests(unittest.TestCase):
  def setUp(self):
@@ -103,6 +127,7 @@ class HTTPTests(unittest.TestCase):
   def req(data=b'{}',csrf=None):
    r=urllib.request.Request(self.url+'/api/narration',data=data,headers={'Content-Type':'application/json','X-HT-CSRF':csrf or self.csrf,'X-HT-Narration':'demo-only'})
    return self.client.open(r).read()
+  with server.db() as c:c.execute('INSERT INTO demo_narration VALUES(1,3,?,NULL)',(core.now(),))
   with patch.object(server,'synthesize_demo',return_value=wav) as mock:
    self.assertRaises(urllib.error.HTTPError,req,b'{"text":"untrusted"}')
    self.assertRaises(urllib.error.HTTPError,req,b'{}','bad')
@@ -111,3 +136,4 @@ class HTTPTests(unittest.TestCase):
    self.assertRaises(urllib.error.HTTPError,req);mock.assert_called_once_with()
 
 if __name__=='__main__':unittest.main()
+

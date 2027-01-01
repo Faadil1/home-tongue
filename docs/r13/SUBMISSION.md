@@ -1,5 +1,7 @@
 # Submission pack: drafts, nothing published
 
+> Superseded by [docs/r14](../r14/SUBMISSION.md).
+
 ## Form fields
 
 | Field | Text |

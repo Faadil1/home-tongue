@@ -38,3 +38,7 @@ Owner approved continuation after private screenshots. New default fictional hos
 - Branch `review/ht-r13-final-qualification` from `6402a6a`. Official deadline verified as Jan 2 02:59 EST; the form requires a public demo URL and a public post tagging @flydotio, both missing. See docs/HT-R13-FINAL-QUALIFICATION.md.
 - Three independent reviews fixed. Nothing deployed, scheduled, generated or published from here. Live proof waits for the owner: docs/r13/LIVE-RUNBOOK.md.
 - The worker logs a run as scheduled only with `--scheduled`, which only the automation passes.
+
+## HT-R14 — showcase and submission (2027-01-01 UTC)
+- Owner-reported live qualification of `a383698` passed: two scheduled runs, four cached voice lines, transcription. See docs/HT-R14-LIVE-EVIDENCE.md.
+- Package in docs/r14 on `review/ht-r14-submission`, documents only. Not yet public, posted or submitted. Deadline Jan 2 02:59 EST.

@@ -4,9 +4,15 @@
 
 Between visits an agent works out what nobody has asked her yet, and leaves the question. It can chalk. It can't sew: only a person approves.
 
-Built for Fly.io Hack-mas 2026. Nana Rose, her recipe and all sample history are **fictional**; her voice is synthetic.
+**Live demo:** https://home-tongue-cas2a.sprites.app · Built for Fly.io Hack-mas 2026 on a Sprite, with the Deepgram connector. Nana Rose, her recipe and all sample history are **fictional**; her voice is synthetic.
 
 ![The card after the last stitch: four kitchens changed, twelve did not move](docs/r13/evidence/after-desktop-4-changed.jpg)
+
+## Sixty seconds with it
+1. **Cook the first one**: drag a thread onto the square.
+2. **Nana Rose has something to add**, then take up her needle.
+3. Fold away what she didn't mention, stitch the kitchen she means, guess how far it reaches.
+4. Pull the thread to approve. Four squares change; twelve don't.
 
 ## Try it (no dependencies beyond Python 3.9+)
 ```sh
@@ -27,7 +33,7 @@ The previous interface (HT-R10) still runs on the same data at `/classic`.
  (the schedule)       one receipt per run   (the key never enters the app)   Aura-2 speech, Nova-3 transcription
 ```
 - **Fly.io Sprite**: runs the app, sleeps when nobody is there, and is woken by the schedule to prepare a question or a square. Each run leaves a receipt with its source and revision. [How we tell a scheduled run from a manual one](docs/r13/LIVE-RUNBOOK.md#what-counts-as-proof).
-- **Deepgram, through a Sprites connector**: four fixed lines for Nana Rose, generated once and cached; spoken answers and spoken corrections, with consent. Visitors' text is never sent for speech.
+- **Deepgram, through a Sprites connector**: fixed lines for Nana Rose, generated once and cached; spoken answers and spoken corrections, with consent. Visitors' text is never sent for speech.
 - **The agent has no language model.** It keeps every exception that still fits her answers and asks the question that settles the most for the least effort.
 
 ## What is real vs. fictional
@@ -47,4 +53,4 @@ node tests/e2e/r11.js        # real browser; needs playwright and Chromium
 The HT-R10 browser scripts are kept in `tests/e2e/classic/`.
 
 ## Docs
-[**HT-R13: final qualification**](docs/HT-R13-FINAL-QUALIFICATION.md) · [Requirements](docs/r13/REQUIREMENTS.md) · [Live runbook](docs/r13/LIVE-RUNBOOK.md) · [Submission pack](docs/r13/SUBMISSION.md) · [HT-R11: the cloth](docs/HT-R11-CREATIVE-LEAP.md) · [Transformation review](docs/TRANSFORMATION-REVIEW.md) · [PRD](docs/PRD.md) · [State](docs/STATE.md) · [Earlier rescue review](docs/INDEPENDENT-REVIEW.md) · [Experiments](experiments/README.md)
+[**Live evidence and its limits**](docs/HT-R14-LIVE-EVIDENCE.md) · [Submission copy](docs/r14/SUBMISSION.md) · [Public release](docs/r14/PUBLIC-RELEASE.md) · [HT-R13 qualification](docs/HT-R13-FINAL-QUALIFICATION.md) · [Requirements](docs/r13/REQUIREMENTS.md) · [Live runbook](docs/r13/LIVE-RUNBOOK.md) · [Submission pack](docs/r13/SUBMISSION.md) · [HT-R11: the cloth](docs/HT-R11-CREATIVE-LEAP.md) · [Transformation review](docs/TRANSFORMATION-REVIEW.md) · [PRD](docs/PRD.md) · [State](docs/STATE.md) · [Earlier rescue review](docs/INDEPENDENT-REVIEW.md) · [Experiments](experiments/README.md)

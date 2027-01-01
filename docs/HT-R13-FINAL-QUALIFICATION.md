@@ -1,5 +1,7 @@
 # HT-R13: final qualification
 
+> Written before deployment. For what has since run live, see [HT-R14 live evidence](HT-R14-LIVE-EVIDENCE.md).
+
 2027-01-01. Branch `review/ht-r13-final-qualification`, built on HT-R12 (`6402a6a`). HT-R11 (`ba81bcf`) and HT-R12 are untouched and can both be redeployed.
 
 **Verdict: ready for the owner's live checks. Not yet eligible to submit.** The official form requires a public demo URL and a public post, and neither exists. No live check was run from here: no deploy, no Fly change, no Deepgram call, no publication.
@@ -28,7 +30,7 @@
 | Conventional panel | Paper, thread and chalk instead of cards and metrics. Her words are always handwriting; the agent's are always chalk |
 | Stitch had no anticipation | Needle, layer count, guess, unfolding, then a slack thread whose other end is the approve handle. It tightens only after the server has saved |
 | Agent not visible | Says one useful thing at a time, says it has only chalk, and tells a returning visitor what it prepared and how that run was started |
-| Voice not integral | Her lines at four moments. Once you ask to hear her, she keeps speaking. Spoken answers lift a thread but never choose it |
+| Voice not integral | Her lines at three moments. Once you ask to hear her, she keeps speaking. Spoken answers lift a thread but never choose it |
 | Schedule unproven | Each run leaves a receipt with source and revision. Only the automation passes `--scheduled`. A verifier compares Fly's record with ours and refuses ambiguous cases |
 
 The four squares are never hard-coded: the picture is the difference between two stored versions. A test corrects one, two and three conditions and compares every pixel outside the change.

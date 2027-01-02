@@ -1,5 +1,7 @@
 # Submission readiness
 
+Current checklist: [FINAL-CHECKLIST.md](FINAL-CHECKLIST.md).
+
 **Verdict: technically qualified, not yet ready to send.** No release blocker was found in the application code. What is missing can only be done by the owner.
 
 Deadline: **January 1, 11:59 PM Pacific = January 2, 02:59 EST = 07:59 UTC** ([page](https://fly.io/hackmas/) and [form](https://docs.google.com/forms/d/e/1FAIpQLSfyfa0GMCBakU0rt54H54aFKYaVroS7R0yL96fNtbItREuRxg/viewform), re-read January 1 about 23:10 UTC).

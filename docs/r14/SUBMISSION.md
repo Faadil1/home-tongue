@@ -73,5 +73,12 @@ Limits: one fictional family, four yes/no conditions per routine, no study of wh
 >
 > Fictional demo, built on a Sprite for @flydotio #Hackmas
 
+Reply to your own post with the links (129 characters):
+> Try it: https://home-tongue-cas2a.sprites.app
+> Code: https://github.com/Faadil1/home-tongue/tree/review/ht-r14-submission
+> Family and recipe are fictional; her voice is synthetic (Deepgram).
+
+If the attached video is the local capture, add: *Video recorded locally, without sound.*
+
 ## LinkedIn
 Much of what a family knows starts with "it depends", and it rarely gets written down. For Fly.io Hack-mas I built Home Tongue: a woven cloth where each square is one kitchen. The person who knows approves an exception with one stitch, and you see exactly where it applies. Between visits an agent on a @flydotio Sprite looks for the question nobody has asked. It never answers for them. The grandmother in the demo is fictional and her voice is synthetic (Deepgram).

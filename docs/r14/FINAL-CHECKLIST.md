@@ -13,6 +13,7 @@
 | Dépôt et branche, sans connexion | HTTP 200 |
 | Post | 276 caractères |
 | Démo de secours | 89 s, locale, muette, étiquetée « LOCAL CAPTURE » |
+| Accès anonyme au site, vérifié à 00 h 26 UTC | **Privé** : `/` et `/health` redirigent (302) vers la connexion Sprites |
 
 ## Preuves anciennes, fournies par le propriétaire (non revérifiées aujourd'hui)
 Révision déployée `a383698`, schéma 5, checkpoint `v1`, deux exécutions planifiées confirmées, aucun doublon, Fly 0,02 $ sur 0,75 $, voix en cache. Voir [les preuves](../HT-R14-LIVE-EVIDENCE.md).

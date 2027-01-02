@@ -67,6 +67,15 @@ class PatchEngine(unittest.TestCase):
         self.assertIsNone(core.prepare_patch(s,'cron_exec'));self.assertFalse({'answer','practice','patch_attempts'}&set(s['gaps'][0]))
         core.answer_gap(s,g['id'],'again',True,'demo','SCORE',1)
         self.assertEqual(core.patch_answer_for(s,g['context'],g['label']),'SCORE')
+    def test_asking_for_one_patch_gets_that_patch(self):
+        s=core.initial(domain.RICE);ids=[]
+        for name in ('clay pot','wok'):
+            g=core.flag_gap(s,{'rice':'old','pot':'other','flame':'high','batch':'small'},name);ids.append(g['id'])
+            core.answer_gap(s,g['id'],'note',True,'demo','FOLD',1)
+        self.assertEqual(core.prepare_patch(s,'manual_ui',gid=ids[0])['id'],ids[0])
+        self.assertEqual(core.prepare_patch(s,'manual_ui',gid=ids[1])['id'],ids[1])
+        self.assertEqual(core.patch_pending(s)['id'],ids[1])
+        self.assertEqual(sum((g.get('practice') or {}).get('status')=='PENDING' for g in s['gaps']),1)
     def test_legacy_note_only_and_casefold_duplicate(self):
         s=core.initial(domain.RICE);g=gap(s,domain.RICE)
         self.assertEqual(core.flag_gap(s,g['context'],'  FICTIONAL third VALUE ')['id'],g['id'])

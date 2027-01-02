@@ -46,12 +46,12 @@ const T = {
     const p=await open(); await p.goto(URL); await act(p,'square'); await answer(p); await act(p,'home');
     await act(p,'edge'); for (const [r,v] of [[0,'new'],[2,'high'],[3,'small']]) await p.click(`[data-row="${r}"][data-val=${v}]`);
     await p.click('[data-row="1"][data-val=other]');await p.fill('#edge-t','fictional clay pot');await act(p,'asked');await act(p,'flag');await act(p,'gapnana');
-    await p.fill('#gap-t','Fictional instruction: toast the rice first.');await p.selectOption('#gap-decision','REVERSE');await act(p,'patch');await says(p,/Now it’s on her card/);await says(p,/fictional clay pot: toast the rice/);
+    await p.fill('#gap-t','Fictional instruction: toast the rice first.');await p.selectOption('#gap-decision','REVERSE');await act(p,'patch');await says(p,/Now it’s on her card/);await says(p,/fictional clay pot \(new rice, high flame, small batch\): toast the rice/);
     await act(p,'unsew');await p.waitForSelector('#gap-t');assert.equal(await p.evaluate(()=>state.patches.approved),0);assert.equal(await p.evaluate(()=>state.gaps.length),1);
     await p.fill('#gap-t','Fictional instruction: toast the rice first.');await p.selectOption('#gap-decision','REVERSE');await act(p,'patch');await says(p,/Now it’s on her card/);await shot(p,'sewn');
-    await act(p,'practise-now');await says(p,/One more situation/);assert.ok(!(await p.locator('#say .card').count()),'the card must not give the answer away while practising');await p.click('[data-go=home]');
+    await act(p,'practise-now');await says(p,/One more situation/);assert.equal(await p.evaluate(()=>state.patches.pending),await p.evaluate(()=>state.gaps[0].id));assert.ok(!(await p.locator('#say .card').count()),'the card must not give the answer away while practising');await p.click('[data-go=home]');
     python('-m','app.server','cron','--scheduled');await p.reload();await p.waitForSelector('[data-act=patch-practice]');await act(p,'patch-practice');
-    await says(p,/One more situation/);await p.click('[data-patch-choice=REVERSE]');await says(p,/Your new stitch holds/);
+    await says(p,/One more situation/);await p.click('[data-patch-choice=FOLD]');await says(p,/Try the patch again/);await act(p,'patch-practice');await says(p,/You missed this one last time/);await p.click('[data-patch-choice=REVERSE]');await says(p,/Your new stitch holds/);
     assert.equal(await p.evaluate(()=>state.patches.supported),1);assert.equal(await p.evaluate(()=>state.versions.length),1);
     await p.reload();await p.waitForFunction(()=>state?.patches?.supported===1);return p;
   },

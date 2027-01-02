@@ -398,12 +398,18 @@ def patch_pending(s):
     return next((g for g in s.get('gaps',[]) if patch_active(s,g)
                  and (g.get('practice') or {}).get('status')=='PENDING'),None)
 
-def prepare_patch(s,source,stamp=None,run=None):
-    if patch_pending(s):return None
+def prepare_patch(s,source,stamp=None,run=None,gid=None):
+    """gid: the learner asked for this very patch; whatever else was waiting is set aside, not lost."""
+    waiting=patch_pending(s)
+    if waiting and (gid is None or waiting['id']==gid):return None
     candidates=[g for g in s.get('gaps',[]) if patch_active(s,g)
                 and len(g.get('patch_attempts',[]))<3
                 and not any(a['supported'] for a in g.get('patch_attempts',[]))]
     if not candidates:return None
+    if gid is not None:
+        candidates=[g for g in candidates if g['id']==gid]
+        if not candidates:return None
+        if waiting:waiting['practice']['status']='SET_ASIDE'
     focus=learner_focus(s)
     def rank(g):
         distance=sum(v!='other' and v!=focus.get(k) for k,v in g['context'].items()) if focus else 0

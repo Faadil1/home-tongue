@@ -96,14 +96,19 @@ def apply(s,action,p,c,sid,who='learner'):
         clip=p.get('clip')
         if clip and (who!='demo' or not c.execute('SELECT 1 FROM clips WHERE id=? AND session=?',(clip,sid)).fetchone()):
             raise ValueError('Invalid source recording')
-        return core.answer_gap(s,p.get('gap'),p.get('note'),p.get('approved'),via,p.get('decision'),p.get('version'),clip)
+        old=next((((g.get('answer') or {}).get('media')) for g in s.get('gaps',[]) if g['id']==p.get('gap')),None)
+        g=core.answer_gap(s,p.get('gap'),p.get('note'),p.get('approved'),via,p.get('decision'),p.get('version'),clip)
+        if old and old!=clip:c.execute('DELETE FROM clips WHERE id=? AND session=?',(old,sid))
+        return g
     if action=='unsew_gap':
         clip=core.unsew_gap(s,p.get('gap'),p.get('approved'),via)
         if clip:c.execute('DELETE FROM clips WHERE id=? AND session=?',(clip,sid))
         return {'gap':p.get('gap')}
     if action=='prepare_patch':
         if who!='learner':raise PermissionError('Learner practice only')
-        g=core.patch_pending(s) or core.prepare_patch(s,'manual_ui')
+        want=p.get('gap')
+        if want:g=core.prepare_patch(s,'manual_ui',gid=want) or next((x for x in [core.patch_pending(s)] if x and x['id']==want),None)
+        else:g=core.patch_pending(s) or core.prepare_patch(s,'manual_ui')
         return {'gap':g['id'] if g else None}
     if action=='attempt_patch':
         if who!='learner':raise PermissionError('Learner practice only')

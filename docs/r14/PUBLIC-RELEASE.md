@@ -1,4 +1,4 @@
-# Public release: owner runs, nothing has been run
+# Public release: owner runs (January 2: checkpoint `v2` and public URL done; cadence still paused)
 
 **Run every command from a checkout of `a383698`, not from the documents branch.** `check` and `preview.sh` use the local `HEAD` as the expected revision.
 

@@ -1,6 +1,6 @@
 # Submission copy
 
-Nothing here has been published or sent.
+The demo URL was made public by the owner on January 2, 2027. Nothing has been posted or sent.
 
 ## Title and tagline
 **Home Tongue**: *the part of the recipe that never made it onto the card.*
@@ -62,23 +62,21 @@ Limits: one fictional family, four yes/no conditions per routine, no study of wh
 | What it does | Home Tongue keeps the "it depends" that never makes it onto a recipe card: one approved stitch changes only the situations it covers. A scheduled agent on a Sprite works out what nobody has asked yet, and never answers for the person who knows. |
 | Connector(s) | Deepgram (Aura-2 speech, Nova-3 transcription) |
 | Public GitHub repo | https://github.com/Faadil1/home-tongue/tree/review/ht-r14-submission |
-| Public demo URL | https://home-tongue-cas2a.sprites.app (**only after it is made public**) |
+| Public demo URL | https://home-tongue-cas2a.sprites.app |
 | Post tagging @flydotio | *Link after posting* |
 | Anything else | The family, recipe and sample history are fictional and the voice is synthetic. The application running on the Sprite is commit a383698. |
 
-## Social post (X or Bluesky, attach the video; 276 characters)
+## Social post (X or Bluesky, attach `home-tongue-live-demo.mp4`; 276 characters)
 > Nana's recipe card says "water, to the knuckle." It doesn't say what to do when the pot is thin.
 >
 > Home Tongue keeps that part. One stitch changes only the kitchens her words reach. An agent finds what nobody asked her.
 >
 > Fictional demo, built on a Sprite for @flydotio #Hackmas
 
-Reply to your own post with the links (129 characters):
+Reply to your own post with the links:
 > Try it: https://home-tongue-cas2a.sprites.app
 > Code: https://github.com/Faadil1/home-tongue/tree/review/ht-r14-submission
-> Family and recipe are fictional; her voice is synthetic (Deepgram).
-
-If the attached video is the local capture, add: *Video recorded locally, without sound.*
+> Fictional family, synthetic voice (Deepgram). Video of the live site; sound added from the narration files the page played.
 
 ## LinkedIn
 Much of what a family knows starts with "it depends", and it rarely gets written down. For Fly.io Hack-mas I built Home Tongue: a woven cloth where each square is one kitchen. The person who knows approves an exception with one stitch, and you see exactly where it applies. Between visits an agent on a @flydotio Sprite looks for the question nobody has asked. It never answers for them. The grandmother in the demo is fictional and her voice is synthetic (Deepgram).

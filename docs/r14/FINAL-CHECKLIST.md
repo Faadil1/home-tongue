@@ -1,39 +1,32 @@
 # Dernier contrôle avant envoi — HT-R13 (`a383698`)
 
-**Verdict : prêt à envoyer dès que trois actions du propriétaire sont faites** : URL publique, post, formulaire.
+**Verdict : prêt à envoyer.** Le site est public et vérifié. Restent la cadence, le post et le formulaire, tous au propriétaire.
 **Clôture : 2 janvier 2027, 02 h 59 EST (07 h 59 UTC).** Viser un envoi avant 00 h 00 EST.
 
-## Vérifié le 2 janvier vers 00 h 20 UTC, sans accès au Sprite
-| Contrôle | Résultat |
-|---|---|
-| Règles officielles (https://fly.io/hackmas/) | Code, démo, description courte, Sprite, au moins un connecteur, post taguant @flydotio, envoi avant minuit PST |
-| Code de l'application sur cette branche | Identique à `a383698` |
-| Tests sur `a383698` | 55/55 Python, 5/5 solveur, tous les scénarios navigateur |
-| CI de `a383698` | Verte |
-| Dépôt et branche, sans connexion | HTTP 200 |
-| Post | 276 caractères |
-| Démo de secours | 89 s, locale, muette, étiquetée « LOCAL CAPTURE » |
-| Accès anonyme au site, vérifié à 00 h 26 UTC | **Privé** : `/` et `/health` redirigent (302) vers la connexion Sprites |
+## Rapporté par le propriétaire le 2 janvier (Sprite réel)
+Révision `a383698…` ; santé OK, schéma 5, mode `fixture` ; Fly 0,03 $ estimés sur 0,75 $ ; checkpoint `v2` créé ; URL publique ; Deepgram connecté, quatre narrations en cache, aucun caractère à payer pour elles ; six étoffes, aucun doublon ; deux reçus du worker sur R13 ; automatisations en pause.
 
-## Preuves anciennes, fournies par le propriétaire (non revérifiées aujourd'hui)
-Révision déployée `a383698`, schéma 5, checkpoint `v1`, deux exécutions planifiées confirmées, aucun doublon, Fly 0,02 $ sur 0,75 $, voix en cache. Voir [les preuves](../HT-R14-LIVE-EVIDENCE.md).
+## Vérifié le 2 janvier à 01 h 43 UTC, en visiteur anonyme (Chromium)
+| Contrôle | Bureau 1280×720 | Téléphone émulé 390×844 |
+|---|---|---|
+| `/health` : révision `a383698…`, schéma 5 | OK | |
+| Trois narrations lues jusqu'au bout : 8,00 s, 14,92 s, 3,04 s, libellé « A synthetic voice (Deepgram) » | OK | OK |
+| Pratique, souvenir, pliage, point, fil tiré : « Four changed. Twelve didn't move. » | OK | OK |
+| Situation inconnue (« a clay pot ») refusée | OK | OK |
+| Rechargement : la correction est conservée | OK | OK |
+| Erreurs JavaScript, réponses HTTP ≥ 400, débordement horizontal | Aucun | Aucun |
 
-## À faire par le propriétaire, dans cet ordre
-Depuis un checkout de `a383698` ([commandes et retour arrière](PUBLIC-RELEASE.md)).
+Ce contrôle a créé deux étoffes de visiteur (aucune étoffe existante modifiée). « Lue jusqu'au bout » mesure la lecture dans le navigateur ; ce n'est pas une écoute humaine. La quatrième ligne (`v1`) n'est jouée par aucun bouton. Non testés : Safari, Firefox, téléphone physique, lecteur d'écran, microphone.
 
-- [ ] **1. État et dépenses** (rien n'est modifié) : `scripts/status.sh`. Attendu : `url-auth` = `sprite`, révision `a383698…`, plafond 0,75 $. S'arrêter si la révision diffère.
-- [ ] **2. Checkpoint** : `fly sprites checkpoint create -s home-tongue --comment "before submission, a383698"`
-- [ ] **3. Exécution planifiée** (réveille le Sprite ; le visiteur doit avoir une étoffe) : ouvrir le site, coudre une correction, fermer l'onglet, puis `scripts/qualify-worker.sh start`, attendre 6 min, `scripts/qualify-worker.sh check`. Attendu : `CONFIRMED`. Filmer l'écran de retour (« by the scheduled job ») et le verdict. Jamais `automations run` ni `cron --scheduled` à la main.
-- [ ] **4. Écoute Deepgram** dans le navigateur, son activé : « Hear Nana Rose » (environ 8 s), son souvenir (15 s), la phrase de fin (3 s). Sous le bouton : « A synthetic voice (Deepgram) ». La ligne `v1` existe en cache mais aucun bouton ne la joue : ne pas l'annoncer.
-- [ ] **5. Cadence** : deux fois par jour, section 2 de PUBLIC-RELEASE.
-- [ ] **6. URL publique** *(autorisation)* : `fly sprites config update home-tongue --url-auth public`
-- [ ] **7. Visiteur anonyme** : section 4 de PUBLIC-RELEASE, sur téléphone, en fenêtre privée.
-- [ ] **8. Post** *(autorisation)* : texte de [SUBMISSION.md](SUBMISSION.md), vidéo jointe, liens en réponse.
-- [ ] **9. Formulaire** *(autorisation)* : https://docs.google.com/forms/d/e/1FAIpQLSfyfa0GMCBakU0rt54H54aFKYaVroS7R0yL96fNtbItREuRxg/viewform ; nom, courriel, courriel Fly, lien du post. Vérifier que le pays de résidence n'est pas exclu.
-- [ ] **10. Surveiller** dépenses et crédit Deepgram jusqu'au 7 janvier. À 0,75 $, le site répond 503.
+## Restant à faire (propriétaire)
+- [ ] **Écouter** une fois les trois voix sur un vrai téléphone.
+- [ ] **Cadence** deux fois par jour, commandes dans [PUBLIC-RELEASE.md](PUBLIC-RELEASE.md#2-twice-daily-worker). La première exécution (11 h 17 UTC) tombe **après** la clôture.
+- [ ] Facultatif, environ 7 min : exécution planifiée unique avant la cadence (`scripts/qualify-worker.sh start`, puis `check`).
+- [ ] **Post** avec vidéo et `@flydotio` *(autorisation)* : [SUBMISSION.md](SUBMISSION.md).
+- [ ] **Formulaire** *(autorisation)* : https://docs.google.com/forms/d/e/1FAIpQLSfyfa0GMCBakU0rt54H54aFKYaVroS7R0yL96fNtbItREuRxg/viewform ; vérifier que le pays de résidence n'est pas exclu.
+- [ ] **Surveiller** dépense et crédit Deepgram jusqu'au 7 janvier ; à 0,75 $, le site répond 503.
 
-## Si le temps manque
-Garder 1, 2, 6, 7, 8 et 9. La vidéo n'entre pas dans la note. La démo locale peut accompagner le post, à condition de la dire locale.
+Retour arrière (masquer le site) : `fly sprites config update home-tongue --url-auth sprite`
 
 ## Risque accepté
 Le connecteur Deepgram est ouvert à tous les Sprites du compte : le restreindre avant d'en créer un autre.

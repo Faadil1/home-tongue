@@ -3,6 +3,8 @@
 **Verdict : prêt à envoyer.** Le site est public et vérifié. Restent la cadence, le post et le formulaire, tous au propriétaire.
 **Clôture : 2 janvier 2027, 02 h 59 EST (07 h 59 UTC).** Viser un envoi avant 00 h 00 EST.
 
+**Lien du dépôt à coller : https://github.com/Faadil1/home-tongue**, valable une fois la version promue sur `main`. Sans promotion, utiliser https://github.com/Faadil1/home-tongue/tree/review/ht-r14-submission.
+
 ## Rapporté par le propriétaire le 2 janvier (Sprite réel)
 Révision `a383698…` ; santé OK, schéma 5, mode `fixture` ; Fly 0,03 $ estimés sur 0,75 $ ; checkpoint `v2` créé ; URL publique ; Deepgram connecté, quatre narrations en cache, aucun caractère à payer pour elles ; six étoffes, aucun doublon ; deux reçus du worker sur R13 ; automatisations en pause.
 

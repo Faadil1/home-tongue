@@ -62,13 +62,13 @@ Tradeoff: Combining `Contributor` and `Living memory` into `Rule & Impact` means
 - **Returning session (`page.reload()` on `#handoff`) — PASS:** Preserved both `#handoff` route and full session state (`Contributor` role, `v2`, approved teach-back, queued question, `2 worker receipts`, `Both supported`).
 - **Mobile (`390×844`) — PASS:** `html`/`body`/`main` widths all measured `390px` (zero horizontal overflow); 3-tab nav bar (`119.3px × 36px` each); balanced stacked buttons (`328px × 43px` for both `Save my practice` and `Save & request review`).
 - **Captured screenshots (final rescued build):**
-  - Desktop landing (`#practice` v1): `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_10_shot_1_desktop_landing.png`
-  - Desktop `v1 → v2` Rule & Impact: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_26_shot_1_desktop_rule_impact_v2.png`
-  - Desktop `v1 → v2` 4×4 matrix: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_28_shot_1_desktop_rule_impact_matrix.png`
-  - Desktop Teach & Agent with Audit drawer expanded: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_47_shot_1_desktop_teach_agent_drawer.png`
-  - Mobile Practice: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_51_shot_1_mobile_practice.png`
-  - Mobile Rule & Impact: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_51_shot_2_mobile_rule_impact.png`
-  - Mobile Teach & Agent: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_51_shot_3_mobile_teach_agent.png`
+  - Desktop landing (`#practice` v1): `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_10_shot_1_desktop_landing.png`
+  - Desktop `v1 → v2` Rule & Impact: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_26_shot_1_desktop_rule_impact_v2.png`
+  - Desktop `v1 → v2` 4×4 matrix: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_28_shot_1_desktop_rule_impact_matrix.png`
+  - Desktop Teach & Agent with Audit drawer expanded: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_47_shot_1_desktop_teach_agent_drawer.png`
+  - Mobile Practice: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_51_shot_1_mobile_practice.png`
+  - Mobile Rule & Impact: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_51_shot_2_mobile_rule_impact.png`
+  - Mobile Teach & Agent: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_sandbox/screenshots/step_51_shot_3_mobile_teach_agent.png`
 - *Post-verification polish applied:* Removed the 5 inline `style="..."` attributes flagged by CSP `style-src 'self'`, simplified the AI voice fallback text, and mapped `SELF_PRACTICE` / `AWAITING_CONTRIBUTOR` / `APPROVED` / `NEEDS_ADJUSTMENT` in `statusLabel()`. Automated tests re-verified green after these edits; a second browser pass was not re-run purely for the CSS-class move (verified statically by `assertNotIn('style="', js)`).
 
 ---

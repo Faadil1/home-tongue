@@ -25,7 +25,7 @@ Two executions, each scheduled separately, each confirmed by both Fly's record a
 | First | `e7e18fc3699747229ec2d2dfb3315ebc` | 6 | 6 | 2 | 0 |
 | Second | `55f8f3cfa50243248c568ff9d2ba6e0f` | 6 | 0 | 0 | 0 |
 
-Both receipts were still there after the HTTP service was restarted. The worker is **paused** now.
+Both receipts were still there after the HTTP service was restarted. The worker is **paused** (as last reported).
 
 The second run preparing nothing is what the code should do: a cloth with an open question or square gets no second one. The same behaviour was reproduced locally (repository).
 
@@ -51,15 +51,13 @@ This transcribed **our own synthetic audio**. It is not evidence of how well a p
 - 55 unit and HTTP tests and 5 engine tests pass on that code.
 - 14 browser scenarios passed on it locally during HT-R13. The seven-size layout check was also run at 1280×720 for filming.
 
+## After public release (January 2, 2027)
+**Owner:** revision `a383698…`; health OK, schema 5, mode `fixture`; Fly estimated usage $0.03 of $0.75; checkpoint `v2`; URL made public; four narrations cached; six cloths, no duplicate work; two worker receipts; automations paused.
+
+**Independently checked, anonymously, in Chromium (desktop 1280×720 and emulated phone 390×844), 01:43 UTC:** `/health` reports `a383698…`; the `hello`, `note` and `close` narrations played to the end (8.00, 14.92, 3.04 s); the correction journey ends with "Four changed. Twelve didn't move."; an unknown situation is refused; the correction survives a reload; no JavaScript error or HTTP error. Playback was measured by the browser, not judged by a human ear.
+
 ## Unverified
-- The public visitor journey: the URL has not been opened to anonymous visitors.
-- Playback of the cached voice in a browser on the live site.
 - Microphone input from a browser to the live site. (On Dec 30 a synthetic clip was transcribed through the gateway, owner record.)
 - A twice-daily recurring schedule. Only single scheduled runs have been shown.
 - Screen reader, physical phone, Firefox, Safari.
 - Any use by a real family or learner. None has happened.
-
-## Accepted exception: connector permission (owner)
-The Deepgram connector allows **all Sprites** in the owner's account, because the dashboard offered no narrower choice. The owner reports no other Sprite exists and accepts this for now. The Deepgram key itself is never on a Sprite.
-
-**Residual risk:** any Sprite created later in that account could call Deepgram through this connector and spend its credit. **Before creating another Sprite**, restrict the connector (its access policy can be changed through the [connectors API](https://docs.fly.io/sprites/concepts/connectors)) or delete it.

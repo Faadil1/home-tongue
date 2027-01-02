@@ -83,19 +83,19 @@ Before reading `docs/TRANSFORMATION-REVIEW.md` or implementation code, an indepe
 
 ### Browser evidence (Before `b93daff` vs. After `HT-R10`)
 - **Before (`b93daff` @ `http://127.0.0.1:8792`):**
-  - Desktop landing: `/Users/faadilboussari/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_2_shot_1.png`
-  - Page 2 reveal & Two pots: `/Users/faadilboussari/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_16_shot_1.png`
-  - Desk bleed-through & issues: `/Users/faadilboussari/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_34_shot_1.png`
-  - Broken custom `"Grandpa's tea"`: `/Users/faadilboussari/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_61.png`
-  - Mobile landing / matrix: `/Users/faadilboussari/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_65_shot_1_mobile_landing.png`, `/Users/faadilboussari/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_67_shot_1_mobile_matrix.png`
+  - Desktop landing: `<local>/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_2_shot_1.png`
+  - Page 2 reveal & Two pots: `<local>/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_16_shot_1.png`
+  - Desk bleed-through & issues: `<local>/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_34_shot_1.png`
+  - Broken custom `"Grandpa's tea"`: `<local>/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_61.png`
+  - Mobile landing / matrix: `<local>/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_65_shot_1_mobile_landing.png`, `<local>/.gemini/antigravity/brain/23f8f1d0-6218-4fd4-9501-c97a78058d23/browser_sandbox/screenshots/step_67_shot_1_mobile_matrix.png`
 - **After (`HT-R10` @ `http://127.0.0.1:8793`):**
-  - Desktop landing (all 4 choices above fold + Agent brief): `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_18_shot_1_desktop_landing.png`
-  - Desk with Live Rule Ripple preview + fixed crisp `"Approve — turn to Page 2"` button: `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_91_shot_1_nana_desk_ripple_fixed.png`
-  - Page 2 reveal & Two pots: `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_34_shot_2_page2_reveal.png`
-  - Fixed `"Create and start"` button & clean `"Grandpa's tea"`: `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_91_shot_2_create_and_start_fixed.png`, `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_56_shot_2_grandpas_tea.png`
-  - Mobile landing & desk (`390×844`): `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_74_shot_1_mobile_landing_390.png`, `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_74_shot_2_mobile_nana_desk_390.png`
-  - Mobile `More` drawer (`Create` button single-line, zero wrap): `/Users/faadilboussari/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_94_shot_1_mobile_more_drawer_390.png`
-  - Final desktop with skip link focus ring & `manual receipts`: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_evidence/69dc34c7-2733-4ce4-b3d0-be775598bf94/final_step_96.png`
+  - Desktop landing (all 4 choices above fold + Agent brief): `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_18_shot_1_desktop_landing.png`
+  - Desk with Live Rule Ripple preview + fixed crisp `"Approve — turn to Page 2"` button: `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_91_shot_1_nana_desk_ripple_fixed.png`
+  - Page 2 reveal & Two pots: `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_34_shot_2_page2_reveal.png`
+  - Fixed `"Create and start"` button & clean `"Grandpa's tea"`: `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_91_shot_2_create_and_start_fixed.png`, `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_56_shot_2_grandpas_tea.png`
+  - Mobile landing & desk (`390×844`): `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_74_shot_1_mobile_landing_390.png`, `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_74_shot_2_mobile_nana_desk_390.png`
+  - Mobile `More` drawer (`Create` button single-line, zero wrap): `<local>/.gemini/antigravity/brain/69dc34c7-2733-4ce4-b3d0-be775598bf94/browser_sandbox/screenshots/step_94_shot_1_mobile_more_drawer_390.png`
+  - Final desktop with skip link focus ring & `manual receipts`: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_evidence/69dc34c7-2733-4ce4-b3d0-be775598bf94/final_step_96.png`
 
 ---
 

@@ -78,18 +78,18 @@ No paid external generators, Midjourney/Krea credits, or live Deepgram/Fly provi
 *Note:* All browser scores below are **AI reviewer feedback**, NOT real human user testing or official hackathon judging.
 
 - **Before (`HT-R11` @ `ba81bcf`, `http://127.0.0.1:8794`):**
-  - Desktop landing (blank right panel on load / mid-reveal clip): `/Users/faadilboussari/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_2_shot_1.png`, `/Users/faadilboussari/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_2.png`
-  - Folded 2×2 & overlapping pills: `/Users/faadilboussari/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_20_shot_2.png`, `/Users/faadilboussari/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_14_shot_1.png`
-  - Back of cloth (missing fringe): `/Users/faadilboussari/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_32_shot_1.png`
-  - Mobile sewing collision (`467px` overflow): `/Users/faadilboussari/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_41_shot_1.png`
+  - Desktop landing (blank right panel on load / mid-reveal clip): `<local>/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_2_shot_1.png`, `<local>/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_2.png`
+  - Folded 2×2 & overlapping pills: `<local>/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_20_shot_2.png`, `<local>/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_14_shot_1.png`
+  - Back of cloth (missing fringe): `<local>/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_32_shot_1.png`
+  - Mobile sewing collision (`467px` overflow): `<local>/.gemini/antigravity/brain/a4602879-036c-4d1b-bb00-34d7083334ab/browser_sandbox/screenshots/step_41_shot_1.png`
 - **After (`HT-R12`, `http://127.0.0.1:8795`):**
-  - Desktop landing: `/Users/faadilboussari/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_2_shot_1.png`
-  - Folded 2×2 stack: `/Users/faadilboussari/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_16_shot_1.png`
-  - Crimson silk pull ribbon: `/Users/faadilboussari/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_22_shot_1.png`
-  - Selective propagation (`Four changed. Twelve didn't move.`): `/Users/faadilboussari/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_24_shot_1.png`
-  - Back of cloth (continuous fringe + clean knots): `/Users/faadilboussari/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_26_shot_1.png`
-  - Macro weave close-up: `/Users/faadilboussari/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_evidence/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/final_step_84.png`
-  - Mobile landing & sewing (`390×844`, `0px` overflow, zero collision): `/Users/faadilboussari/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_52_shot_1.png`, `/Users/faadilboussari/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_56_shot_1.png`
+  - Desktop landing: `<local>/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_2_shot_1.png`
+  - Folded 2×2 stack: `<local>/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_16_shot_1.png`
+  - Crimson silk pull ribbon: `<local>/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_22_shot_1.png`
+  - Selective propagation (`Four changed. Twelve didn't move.`): `<local>/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_24_shot_1.png`
+  - Back of cloth (continuous fringe + clean knots): `<local>/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_26_shot_1.png`
+  - Macro weave close-up: `<local>/.gemini/antigravity/brain/68711616-898b-40d9-bc46-13516e8da828/browser_evidence/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/final_step_84.png`
+  - Mobile landing & sewing (`390×844`, `0px` overflow, zero collision): `<local>/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_52_shot_1.png`, `<local>/.gemini/antigravity/brain/24ca7e45-01fd-4190-9f1d-108e28ff2ee8/browser_sandbox/screenshots/step_56_shot_1.png`
 
 ### Independent Multi-Perspective Reviewer Scores (AI Reviewer Only, 1–10)
 

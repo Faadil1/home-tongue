@@ -61,7 +61,7 @@ Limits: one fictional family, four yes/no conditions per routine, no study of wh
 | Agent name | Home Tongue |
 | What it does | Home Tongue keeps the "it depends" that never makes it onto a recipe card: one approved stitch changes only the situations it covers. A scheduled agent on a Sprite works out what nobody has asked yet, and never answers for the person who knows. |
 | Connector(s) | Deepgram (Aura-2 speech, Nova-3 transcription) |
-| Public GitHub repo | https://github.com/Faadil1/home-tongue/tree/review/ht-r14-submission |
+| Public GitHub repo | https://github.com/Faadil1/home-tongue |
 | Public demo URL | https://home-tongue-cas2a.sprites.app |
 | Post tagging @flydotio | *Link after posting* |
 | Anything else | The family, recipe and sample history are fictional and the voice is synthetic. The application running on the Sprite is commit a383698. |
@@ -75,7 +75,7 @@ Limits: one fictional family, four yes/no conditions per routine, no study of wh
 
 Reply to your own post with the links:
 > Try it: https://home-tongue-cas2a.sprites.app
-> Code: https://github.com/Faadil1/home-tongue/tree/review/ht-r14-submission
+> Code: https://github.com/Faadil1/home-tongue
 > Fictional family, synthetic voice (Deepgram). Video of the live site; sound added from the narration files the page played.
 
 ## LinkedIn
